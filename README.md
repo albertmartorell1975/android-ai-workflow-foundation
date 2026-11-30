@@ -94,10 +94,10 @@ flowchart TD
 
 | Role | Core Skill | Execution Scope | Responsibilities |
 | :--- | :--- | :--- | :--- |
-| 🟣 **Orchestrator** | `workflow-orchestrator` | Feature branch (`feature/<id>`) | Coordinates queue & `depends_on` PR gates, hydrates worktrees/APKs, enforces checkpoints & repair loops (`MAX_REPAIR_ATTEMPTS = 2`), updates harness & project `.md` docs, creates atomic commits (`@git-governance`), and opens PRs. |
+| 🟣 **Orchestrator** | `workflow-orchestrator` | Feature branch (`feature/<id>`) | Coordinates queue & `depends_on` PR gates, hydrates worktrees/APKs, auto-starts a compatible emulator (`ensure-emulator.mjs`, leaving it open after hygiene reset), enforces checkpoints & repair loops (`MAX_REPAIR_ATTEMPTS = 2`), updates harness & project `.md` docs, creates atomic commits (`@git-governance`), opens PRs while staying on `feature/<id>` in sequential mode, and syncs `<base_branch>` upon merge. |
 | 🔵 **Planner** | `workflow-planner` | Clean context (`docs/features/<id>/`) | Evaluates semantic PR reviewability via `Expected File Changes` (excluding visual/snapshot/schema assets, proposing sequential `depends_on` sub-slices when needed), asks up to 3 blocking questions, and writes `spec.md`. Never writes app code. |
 | 🟡 **Implementer** | `workflow-implementer` | `.worktrees/impl-<id>` | Implements Clean Architecture layers (`Domain -> Data -> UseCase -> UI`), converts `ui/resources/` assets to `.webp`, writes JVM tests, and runs `@compiler` checks. |
-| 🟢/🔴 **Validator** | `workflow-validator` | `.worktrees/val-<id>` | Strictly read-only adversarial auditor across **4 levels** (Spec, Security & Zero-Piggybacking Scope, `@compiler`/Tests + 18 Architecture/SOLID & Process Death triggers, and optional `@android-cli` emulator runtime incl. Activity recreation & LMK process-death probes). Emits `accept`, `revise` + Repair Brief, or `block`. |
+| 🟢/🔴 **Validator** | `workflow-validator` | `.worktrees/val-<id>` | Strictly read-only adversarial auditor across **4 levels** (Spec, Security & Zero-Piggybacking Scope, `@compiler`/Tests + 18 Architecture/SOLID & Process Death triggers, and `@android-cli` emulator runtime with deterministic `run-probe.mjs` Activity recreation & LMK process-death probes and feature-scoped visual checks). Emits `accept`, `revise` + Repair Brief, or `block`. |
 | 🔷 **Documenter** | `workflow-documenter` | `.worktrees/doc-<id>` | Runs only after `accept`. Adds concise (1–3 sentence), high-signal English KDoc strictly to public contracts without diff-padding boilerplate or code changes. |
 
 ---
@@ -129,7 +129,7 @@ The Foundation ships **37 active skills** under `.agents/skills/` and **25 optio
 * **Pragmatic Testing Strategy:**
   * **Closed, high-value test budget (0–6 `@Test` per feature):** Pure JVM unit tests (JUnit + Manual Fakes + `MainDispatcherRule` + Turbine) planned upfront in `spec.md` only for layers with real branching, calculations, error mapping, multi-source orchestration, ViewModel state transitions, or `SavedStateHandle(mapOf(...))` cold-restoration (**0 tests** by default on boilerplate or 1:1 pass-through layers).
   * **Zero bloat:** No Robolectric screen tests, no mocking frameworks (`MockK`/`Mockito`) over domain interfaces, and no trivial tests—every test is audited for falsifiability and non-trivial value.
-  * **Black-box UI journeys & Process Death probes:** End-to-end Acceptance Scenarios plus Activity recreation (`always_finish_activities 1 -> 0`) and LMK process-death (`am kill` + Recents restore with `PID_AFTER != PID_BEFORE`) probes validated on an active emulator/device (and skipped cleanly when headless).
+  * **Black-box UI journeys & deterministic Process Death probes:** End-to-end Acceptance Scenarios (with visual screenshots scoped strictly to feature-owned UI) plus single-command Activity recreation (`always_finish_activities 1 -> 0`) and LMK process-death (`am kill` + Recents restore with `PID_AFTER != PID_BEFORE`) probes via `run-probe.mjs` on an active or auto-started compatible emulator (`ensure-emulator.mjs`, ignoring physical USB devices, and skipped cleanly only when no compatible AVD exists).
 * **Optional Catalog Plugins (on demand):** CameraX, Wear Compose M3, AppFunctions, R8 Analyzer, Perfetto Trace/SQL, Compose stability/recomposition diagnostics, Play Billing/Policy tools, and custom skill/hook authoring.
 
 ---
