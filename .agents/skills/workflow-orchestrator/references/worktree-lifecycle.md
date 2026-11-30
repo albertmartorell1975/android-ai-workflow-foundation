@@ -66,34 +66,46 @@ Create an isolated worktree on temporary branch `wt/val-<feature-id>` starting f
 git worktree add -B wt/val-<feature-id> .worktrees/val-<feature-id> wt/impl-<feature-id>
 ```
 
-### 🛡 APK Artifact Transfer & Emulator Pre-Install
+### 🛡 APK Artifact Transfer, Compatible Emulator Auto-Start & Pre-Install
 1. Run the **Android Environment Hydration** from Step B with `<wt> = val-<feature-id>`.
-2. Transfer the compiled APK artifacts from `.worktrees/impl-<feature-id>` and pre-install onto any active emulator/device (if `adb` commands fail inside the sandbox due to local TCP `:5037` restrictions, re-run the `adb` step with `BypassSandbox: true`):
+2. Transfer the compiled APK artifacts from `.worktrees/impl-<feature-id>`:
 ```bash
-# Bash / macOS / Linux: Transfer APK & pre-install on active emulator
+# Bash / macOS / Linux
 if [ -d .worktrees/impl-<feature-id>/app/build/outputs/apk ]; then
   mkdir -p .worktrees/val-<feature-id>/app/build/outputs/apk
   cp -R .worktrees/impl-<feature-id>/app/build/outputs/apk/* .worktrees/val-<feature-id>/app/build/outputs/apk/ 2>/dev/null || true
 fi
-APK_FILE=$(find .worktrees/val-<feature-id>/app/build/outputs/apk -name "*.apk" ! -name "*androidTest*" 2>/dev/null | head -n 1)
-if [ -n "$APK_FILE" ] && command -v adb >/dev/null 2>&1 && adb get-state >/dev/null 2>&1; then
-  adb install -r "$APK_FILE" 2>/dev/null || true
-fi
 
-# PowerShell / Windows: Transfer APK & pre-install on active emulator
+# PowerShell / Windows
 if (Test-Path ".worktrees/impl-<feature-id>/app/build/outputs/apk") {
   New-Item -ItemType Directory -Path ".worktrees/val-<feature-id>/app/build/outputs/apk" -Force | Out-Null
   Copy-Item -Path ".worktrees/impl-<feature-id>/app/build/outputs/apk/*" -Destination ".worktrees/val-<feature-id>/app/build/outputs/apk/" -Recurse -Force
 }
-$apk = Get-ChildItem -Path ".worktrees/val-<feature-id>/app/build/outputs/apk" -Filter "*.apk" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch "androidTest" } | Select-Object -First 1
-if ($apk -and (Get-Command "adb" -ErrorAction SilentlyContinue)) {
-  if ((adb get-state 2>$null) -eq "device") { adb install -r $apk.FullName 2>$null }
-}
 ```
+3. **Ensure a Compatible Emulator (`UI Involved: yes`) & Pre-Install APK (`BypassSandbox: true`)**:
+   - Do **NOT** skip Level 4 just because no emulator is running yet. First resolve the running/compatible emulator (ignores physical USB devices, reads `minSdk`/`targetSdk` and GMS/Firebase needs, excludes Wear/TV/Auto/XR, and prefers a compatible phone AVD):
+     ```bash
+     node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs --resolve
+     ```
+   - If `STATUS=NEEDS_START`: launch the returned `<EMULATOR_BIN>` as a long-running daemon (`IsDaemon: true`, `BypassSandbox: true`, `WaitMsBeforeAsync: 2000`) so it stays alive across turns on Windows/macOS/Linux:
+     ```bash
+     "<EMULATOR_BIN>" -avd <AVD>
+     ```
+     Then wait for boot completion (`BypassSandbox: true`):
+     ```bash
+     node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs --wait-boot
+     ```
+   - If `STATUS=ALREADY_RUNNING` or `STATUS=STARTED`, pre-install the hydrated APK strictly onto that `EMULATOR_SERIAL` (`adb -s <EMULATOR_SERIAL> install -r "<APK_FILE>"`) and pass `EMULATOR_SERIAL` in the Validator prompt.
+   - Only if `STATUS=SKIPPED_HEADLESS` (no compatible AVD available or emulator failed to boot) should Level 4 be recorded as `SKIPPED (headless)`.
 * Inside `.worktrees/val-<feature-id>`, the Validator operates as a **strictly read-only evaluator for repository source code**:
   - Audits the spec contract, diff, test implementations, Clean Architecture/SOLID rules, and recorded compiler evidence.
-  - Can execute `@android-cli` or `adb` journeys on the active emulator against the pre-installed application or deploy the hydrated APK artifact (`app/build/outputs/apk/...`).
+  - Executes Level 4 journeys and Process Death probes on `<EMULATOR_SERIAL>` using `node .agents/skills/workflow-validator/scripts/run-probe.mjs` and `@android-cli`.
   - Returns its verdict (`accept`, `revise`, or `block`), findings, and `Implementation Repair Brief` directly in its output summary to `workflow-orchestrator`.
+* **Emulator Hygiene & Lifecycle (Keep Open)**:
+  - After Validator finishes (whether `accept`, `revise`, or `block`), always run the hygiene reset on `<EMULATOR_SERIAL>` (`BypassSandbox: true`) and **leave the emulator open** so subsequent repair rounds, `review-fix` passes, or manual developer inspection start in `0s` with zero leftover system settings:
+    ```bash
+    node .agents/skills/workflow-validator/scripts/run-probe.mjs --reset-only --device=<EMULATOR_SERIAL>
+    ```
 * **Handoff & Worktree State Transitions**:
   - Persist report: Orchestrator saves `docs/features/<feature-id>/validator/validation-report.md`.
   - Always clean up validator worktree:
@@ -168,11 +180,10 @@ When the developer conducts code review on an open PR (across 1 or $N$ review ro
 4. **Incremental Consolidation & PR Update**:
    - Merge `wt/doc-<feature-id>` into `feature/<feature-id>` applying **only the Round `#N` delta** via atomic layer commits (`refactor(domain)`, `refactor(data)`, `fix(ui)`, `docs`).
    - Push delta to remote: `git push origin feature/<feature-id>` (outside sandbox, `BypassSandbox: true`).
-   - Remove temporary worktrees, delete `wt/*` branches, and return root workspace to `develop`:
+   - Remove temporary worktrees and delete `wt/*` branches, **staying on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`):
      ```bash
      git worktree remove .worktrees/impl-<feature-id> --force
      git worktree remove .worktrees/val-<feature-id> --force 2>/dev/null || true
      git worktree remove .worktrees/doc-<feature-id> --force
      git branch -D wt/impl-<feature-id> wt/val-<feature-id> wt/doc-<feature-id>
-     git checkout develop
      ```

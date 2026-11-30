@@ -24,7 +24,7 @@ Executes the feature pipeline through all roles until locally accepted:
 3. **Common Base SHA**: Fixes `base_sha = $(git rev-parse origin/<base_branch>)`. All concurrent worktrees branch from this exact commit.
 4. **GitHub Issue Sync**: Reuses existing issue or creates `[<feature-id>] <title>`.
 5. **Pipeline Execution**: Spawns hydrated worktree (`.worktrees/impl-<id>`) and runs the 5-stage loop (`workflow-planner -> workflow-implementer -> workflow-validator -> workflow-documenter -> Stage 5 local atomic commits`), honoring any `require_review_after` human checkpoints configured in `feature_list.json` (or requested via prompt) before proceeding to subsequent stages.
-6. **Issue Evidence & CI Delivery**: Updates the issue body with verification evidence. Automatically executes clean push `git push -u origin feature/<feature-id>` and opens the structured evidence PR targeting `base_branch` (`develop`) with `BypassSandbox: true` so that GitHub Actions CI runs immediately (if any `git push` or `gh` command fails in the sandbox, retry immediately with `BypassSandbox: true` before falling back to a manual browser URL). Returns root workspace to `base_branch`. Merging is 100% human-owned.
+6. **Issue Evidence & CI Delivery**: Updates the issue body with verification evidence. Automatically executes clean push `git push -u origin feature/<feature-id>` and opens the structured evidence PR targeting `base_branch` (`develop` by default) with `BypassSandbox: true` so that GitHub Actions CI runs immediately (if any `git push` or `gh` command fails in the sandbox, retry immediately with `BypassSandbox: true` before falling back to a manual browser URL). In sequential mode, **stay on `feature/<feature-id>`** after PR publication (Parallel Wave mode keeps the root workspace on `<base_branch>`). Merging is 100% human-owned.
 
 ### Mode: `publish` (publicar) — GitHub PR Delivery
 Pushes validated commits and opens a Pull Request:
@@ -32,7 +32,7 @@ Pushes validated commits and opens a Pull Request:
 2. **Push Gate**: Requires explicit push permission granted by the user in the current run (default is denied).
 3. **PR Publication**: Runs `git push -u origin feature/<feature-id>`, reuses or creates the PR targeting `base_branch` (`develop`), and formats the body with structured evidence per `@git-governance` using `BypassSandbox: true` (always retry with `BypassSandbox: true` if sandboxed network/credential access fails before falling back to a manual browser URL).
 4. **Never Merge**: Autonomous merging (`gh pr merge`) is strictly prohibited.
-5. **Return Root Workspace to Base**: Immediately switches root workspace back to `<base_branch>` (`git checkout <base_branch>`).
+5. **Stay on Feature Branch (Sequential Mode)**: Keep the root workspace on `feature/<feature-id>` after PR publication so the developer can review and run the feature immediately in the IDE. *(Only Parallel Wave mode keeps the root workspace on `<base_branch>`.)*
 
 ### Mode: `review-fix` (revisar-corregir) — Post-PR Review Feedback Loop (Multi-Round)
 Processes developer review comments on an open Pull Request across 1 or $N$ rounds without polluting the root workspace:

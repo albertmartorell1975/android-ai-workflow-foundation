@@ -3,7 +3,7 @@ name: git-governance
 description: Defines a strict Git Flow branching model, commit conventions, and idempotent GitHub PR delivery with parallel rebase rules for AI agents. Based on the Vincent Driessen branching model.
 metadata:
   author: Albert Martorell Garcia
-  version: 1.2.0
+  version: 1.3.0
   keywords:
   - git-flow
   - branching-model
@@ -99,7 +99,7 @@ Triggered automatically when a feature pipeline reaches `accepted` state in `@wo
 2. **Clean Feature Push**: Execute clean push `git push -u origin feature/<feature-id>` (or `--force-with-lease` after parallel wave rebase) with `BypassSandbox: true`.
 3. **Structured Evidence PR**: Open the PR targeting `base_branch` (`develop`) using the structured evidence schema (`Closes #ID`, architecture layers, `@compiler` verification, and manual test steps) via `gh pr create` (`BypassSandbox: true`) to trigger GitHub Actions CI.
 4. **Never Merge**: Autonomous merging of Pull Requests is strictly prohibited. Merging is 100% human-owned.
-5. **Return Root to Base**: Immediately check out `base_branch` (`git checkout develop`) after PR publication.
+5. **Stay on Feature Branch (Sequential Mode)**: Keep the root workspace on `feature/<feature-id>` after PR publication so the developer can inspect and run the feature immediately in the IDE without branch-switching churn. *(Only Parallel Wave mode keeps the root workspace on `<base_branch>`; switching back to `<base_branch>` and pruning `feature/<feature-id>` happens automatically in Post-Merge Base Synchronization once the PR is merged.)*
 
 > **See [GitHub Delivery & PR Guidelines](references/github-delivery.md)** for exact lookup commands, the complete PR body template, and parallel wave rebase instructions.
 

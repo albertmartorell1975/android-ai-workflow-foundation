@@ -83,16 +83,16 @@ When multiple features execute concurrently in parallel worktrees branching from
 
 ## 5. Post-Merge Base Synchronization, PR Review Inspection & Local Branch Pruning
 
-Once a PR is merged into `develop` by the human reviewer on GitHub (or upon starting the next feature/wave in `@workflow-orchestrator`):
+Once a PR is merged into its target `<base_branch>` (`develop` by default, or the project's configured integration branch) by the human reviewer on GitHub — either immediately when the developer notifies the agent of the merge, or upon starting the next feature/wave in `@workflow-orchestrator`:
 
-1. **Synchronize Base**:
+1. **Synchronize & Check Out Target Base Branch**:
    ```bash
-   git fetch origin develop --prune
-   git checkout develop
-   git pull --ff-only origin develop
+   git fetch origin <base_branch> --prune
+   git checkout <base_branch>
+   git pull --ff-only origin <base_branch>
    ```
 2. **Prune Merged or Cancelled-PR Branches**:
-   Inspect closed PRs (`gh pr list --state closed --base develop --json number,headRefName,mergedAt`):
+   Inspect closed PRs (`gh pr list --state closed --base <base_branch> --json number,headRefName,mergedAt`):
    - **Merged PRs (`mergedAt != null`)**: remove merged local feature branches (`git branch -D feature/<old-feature-id>`).
    - **Closed without Merge (`mergedAt == null` — Cancelled Feature Rollback)**: if a PR for `feature/<feature-id>` was closed without merging, delete both the local branch (`git branch -D feature/<feature-id>`) and the remote branch (`git push origin --delete feature/<feature-id>`), leaving `<feature-id>` in `status: "not_started"` on `develop` (exact pre-feature state) so it can be redone in a future session without branch collisions. Do not auto-restart it blindly in the same turn; ask the user whether to defer it and continue with an independent feature or retry with new instructions.
 3. **Inspect Open PRs for Pending Review Comments (`review-fix` Auto-Detection & `depends_on` Gate)**:

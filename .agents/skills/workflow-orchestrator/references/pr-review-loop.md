@@ -11,14 +11,20 @@ This reference defines how `@workflow-orchestrator` detects GitHub code review f
 
 Run before any Mode A or Mode B work:
 
-1. **Sync base & prune merged or closed-unmerged branches**:
-   - Working tree clean (`git status --porcelain -uno` empty).
-   - `git fetch origin develop --prune`, then `git checkout develop && git pull --ff-only origin develop`.
-   - Query closed PRs targeting `develop`:
+1. **Sync PR target base branch & prune merged or closed-unmerged branches** *(also run immediately whenever the developer reports that a PR was merged)*:
+   - Working tree clean (`git status --porcelain -uno` empty; if there are local uncommitted harness/skill edits, stash safely or commit first).
+   - Resolve `<base_branch>` from the merged PR's `baseRefName` or `CONSTRAINTS.md` (default: `develop`).
+   - Fetch, check out `<base_branch>`, and fast-forward local `<base_branch>` with the merged PR commits **before** deleting any feature branch:
      ```bash
-     gh pr list --state closed --base develop --json number,headRefName,mergedAt
+     git fetch origin <base_branch> --prune
+     git checkout <base_branch>
+     git pull --ff-only origin <base_branch>
      ```
-   - **Merged PRs (`mergedAt != null`)**: delete the local `feature/<id>` branch (`git branch -D feature/<id>`).
+   - Query closed PRs targeting `<base_branch>`:
+     ```bash
+     gh pr list --state closed --base <base_branch> --json number,headRefName,mergedAt
+     ```
+   - **Merged PRs (`mergedAt != null`)**: delete the merged local `feature/<id>` branch (`git branch -D feature/<id>`).
    - **Closed without Merge (`mergedAt == null` — Cancelled Feature Rollback)**: if a `feature/<id>` branch still exists locally or on `origin` for a PR that was closed without merging, the implementation was rejected/cancelled. Return the repository to the exact pre-feature state:
      1. Delete the local branch (`git branch -D feature/<id>`), delete the remote branch (`git push origin --delete feature/<id>`), and remove any residual `.worktrees/*-<id>` worktrees.
      2. Keep `<id>` as `"status": "not_started"` in `feature_list.json` on `develop` (so it can be redone in the near or distant future without extra commits).
@@ -77,6 +83,6 @@ Detection happens on the **next orchestrator invocation** (*"continue"*, *"revie
 2. Set `feature_list.json` status to `"in_progress"` (`repair_attempts = 0`) and commit the brief.
 3. Rehydrate `.worktrees/impl-<feature-id>` from the tip of `feature/<feature-id>` (see [Worktree Lifecycle](worktree-lifecycle.md), Step F).
 4. Run `workflow-implementer` -> `@compiler` -> `workflow-validator` (APK hydration + emulator pre-install; audits the Round `#N` delta and cumulative diff; `MAX_REPAIR_ATTEMPTS = 2`) -> `workflow-documenter`.
-5. Consolidate only the Round `#N` delta via atomic layer commits, `git push origin feature/<feature-id>`, set status back to `"accepted"`, clean worktrees, and return the root workspace to `develop`.
+5. Consolidate only the Round `#N` delta via atomic layer commits, `git push origin feature/<feature-id>`, set status back to `"accepted"`, clean worktrees, and **stay on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).
 
 Dependent features stay blocked until the PR has no pending feedback and is merged. Merging is 100% human-owned.
