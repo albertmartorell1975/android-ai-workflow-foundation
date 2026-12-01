@@ -98,6 +98,7 @@ This skill owns the global framework (what is tested, where, and how much). Tech
 | Repository / `DomainError` mapping tests | `repository-pattern-governance` |
 | Previews & Roborazzi snapshots | `design-system-governance` |
 | Design System isolated widgets | [Compose Design System Testing](references/compose-design-system-testing.md) |
+| Opt-in mutation testing (pure JVM modules only, respecting strict budgets) | `workflow-validator` → `references/mutation-testing.md` |
 
 **Design System exception**: `composeTestRule`, interaction-state tests (`hover`/`focus`/`press` via `MutableInteractionSource`) and semantic assertions are allowed **only inside the `:design-system` module for isolated, pure widgets**, and NEVER for application Screens or Features.
 

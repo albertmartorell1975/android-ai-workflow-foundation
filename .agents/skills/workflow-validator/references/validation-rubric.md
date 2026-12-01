@@ -56,7 +56,7 @@ Always format your validation response using this exact structure so **`workflow
 | :--- | :--- | :--- |
 | **1. Spec Contract & Acceptance Scenarios** | `PASS` / `FAIL` | <Summary of Given/When/Then scenarios and UI asset checks> |
 | **2. Security & Scope Discipline** | `PASS` / `FAIL` | <Summary of `android-intent-security`, secrets, boundary inputs, and `WIP=1` scope check> |
-| **3. Compiler Evidence, Lint & Architecture** | `PASS` / `FAIL` | <Uncached `@compiler` checks, Lint XML inspection, 18-Trigger audit (incl. Trigger #18 Process Death) & Pure JVM unit test review> |
+| **3. Compiler Evidence, Lint & Architecture** | `PASS` / `FAIL` | <Uncached `@compiler` checks, Lint XML inspection, 18-Trigger audit (incl. Trigger #18 Process Death), Pure JVM unit test review & opt-in PITest summary (`PASS` / `FAIL` / `SKIPPED`)> |
 | **4. Runtime, Activity Recreation & Process Death (`@android-cli`)** | `PASS` / `SKIPPED` / `FAIL` | <Emulator user flows + Probe 4A `always_finish_activities` (reset to `0` before 4B) + Probe 4B `am kill` Recents restore (`PID_AFTER != PID_BEFORE`) across all stateful screens/states (see §3.3), or `SKIPPED (headless)`> |
 
 ---
