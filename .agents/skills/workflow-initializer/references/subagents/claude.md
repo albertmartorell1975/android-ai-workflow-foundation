@@ -51,6 +51,8 @@ color: green
 disallowedTools:
   - Write
   - Edit
+  - WebFetch
+  - WebSearch
 skills:
 [INJECT_VALIDATOR_SKILLS]
 ---
@@ -72,6 +74,10 @@ description: Documenter subagent for the Android AI Workflow Foundation. Runs af
 model: haiku
 isolation: worktree
 color: cyan
+disallowedTools:
+  - Write
+  - WebFetch
+  - WebSearch
 skills:
 [INJECT_DOCUMENTER_SKILLS]
 ---

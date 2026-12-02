@@ -15,12 +15,118 @@
  * - Destructive Git cleans: git clean -f
  * - Autonomous PR merges: gh pr merge (must always be human-approved)
  * - Destructive force pushes: git push --force / -f
+ * - Secret reads & exfiltration: reading/printing/uploading local.properties, .env*, keystore.properties,
+ *   keystores (*.jks, *.keystore, *.p12, *.pfx), or service-account*.json (while preserving safe
+ *   worktree hydration via cp/Copy-Item, existence checks, git check-ignore, and .env.{example,sample,template}).
+ * - Fail-closed on malformed JSON payloads (exit 2 + stderr + deny JSON on Claude/Cursor; exit 0 + stderr + deny JSON on Antigravity).
  *
  * Materialized into the target project's hook directory:
  * - Claude Code: .claude/hooks/block-rm-rf.js
  * - Gemini / Antigravity: .agents/hooks/block-rm-rf.js
  * - Cursor: .cursor/hooks/block-rm-rf.js
  */
+
+const SECRET_TARGET_PATTERN =
+  "(?:local\\.properties|keystore\\.properties|\\.env(?:\\.(?:local|development|staging|production|[a-z0-9_-]+\\.local))?|[^\\s\"'`(=@<,:;{/\\\\]*\\.(?:jks|keystore|p12|pfx)|service-account[^\\s\"'`(=@<,:;{/\\\\]*\\.json)";
+
+const SECRET_TARGET_RE = new RegExp(
+  `(?:^|[\\s"'\`(=@<,:;{/\\\\])${SECRET_TARGET_PATTERN}(?=$|[\\s"'\`);,|&><}\\]]|$)`,
+  "i"
+);
+
+const SECRET_INPUT_REDIR_RE = new RegExp(
+  `<\\s*["']?[^\\s"'\`]*?${SECRET_TARGET_PATTERN}(?=$|[\\s"'\`);,|&><}\\]]|$)`,
+  "i"
+);
+
+const SINGLE_PIPE_RE = /(?<!\|)\|(?!\|)/;
+
+const BLOCKED_SECRET_CMD_RE =
+  /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*\(?\s*(?:["']?(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?(?:cat|tac|nl|od|xxd|hexdump|strings|type|get-content|gc|head|tail|less|more|bat|grep|egrep|fgrep|rg|ag|findstr|select-string|sls|awk|gawk|sed|cut|sort|uniq|tr|base64|certutil|curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|rsync|nc|ncat|gh|node|python|python3|py|perl|ruby|pwsh|powershell|sh|bash|zsh|cmd|source)(?:\.exe)?["']?(?=$|[\s"'`(/])|\.(?=\s))/i;
+
+const SAFE_COPY_CMD_RE =
+  /^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?(?:cp|copy-item)\b/i;
+
+const UNSAFE_COPY_DEST_RE =
+  /(?:^|\s)["']?(?:\/dev\/(?:stdout|stderr|tty|fd\/\d+)|-)["']?(?=$|\s)/i;
+
+const SAFE_CHECK_CMD_RE =
+  /^\s*(?:(?:if|then|elif|else|do)\s+)*\(?\s*(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b)/i;
+
+const PS_HYDRATION_IF_RE = /^\s*if\s*\(\s*([^)]+)\s*\)\s*\{\s*([\s\S]+?)(?:\s*\})?\s*$/i;
+
+function detectProvider(scriptFilename, payload) {
+  const normalized = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
+  if (normalized.includes("/.claude/hooks/")) {
+    return "claude";
+  }
+  if (normalized.includes("/.cursor/hooks/")) {
+    return "cursor";
+  }
+  if (normalized.includes("/.agents/hooks/")) {
+    return "antigravity";
+  }
+
+  if (payload && typeof payload === "object") {
+    if (
+      payload.hook_event_name === "preToolUse" ||
+      (typeof payload.command === "string" && !payload.toolCall)
+    ) {
+      return "cursor";
+    }
+    if (
+      payload.hook_event_name === "PreToolUse" ||
+      typeof payload.tool_name === "string" ||
+      (payload.tool_input && typeof payload.tool_input === "object")
+    ) {
+      return "claude";
+    }
+  }
+
+  if (process.env.CLAUDE_PROJECT_DIR) {
+    return "claude";
+  }
+
+  return "antigravity";
+}
+
+function buildResponse(provider, blockReason) {
+  if (provider === "claude") {
+    if (blockReason) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: blockReason
+        }
+      };
+    }
+    return null;
+  }
+
+  if (provider === "cursor") {
+    if (blockReason) {
+      return {
+        permission: "deny",
+        user_message: blockReason,
+        agent_message: blockReason
+      };
+    }
+    return {
+      permission: "allow"
+    };
+  }
+
+  if (blockReason) {
+    return {
+      decision: "deny",
+      reason: blockReason
+    };
+  }
+  return {
+    decision: "allow"
+  };
+}
 
 function isDestructiveRm(segment) {
   const rmPrefixRegex =
@@ -66,6 +172,70 @@ function isDestructiveRm(segment) {
   }
 
   return false;
+}
+
+function checkSecretAccess(commandLine) {
+  if (!SECRET_TARGET_RE.test(commandLine)) {
+    return null;
+  }
+
+  const secretReason =
+    "Blocked by Android AI Workflow Foundation safety hook: " +
+    "Reading, inspecting, or exfiltrating protected secret files (local.properties, .env*, keystore.properties, keystores, service-account*.json) via shell commands is prohibited. " +
+    "Only non-piped local worktree hydration (cp/Copy-Item), existence checks (Test-Path / [ -f ]), and git check-ignore are permitted.";
+
+  if (SINGLE_PIPE_RE.test(commandLine)) {
+    return secretReason;
+  }
+
+  if (SECRET_INPUT_REDIR_RE.test(commandLine)) {
+    return secretReason;
+  }
+
+  const segments = commandLine.split(/(?:;|\|\||&&|(?<!>)&(?!>)|\r?\n|`|\$\()/);
+
+  for (const rawSegment of segments) {
+    const segment = rawSegment.trim();
+    if (!segment || !SECRET_TARGET_RE.test(segment)) {
+      continue;
+    }
+
+    const psIfMatch = segment.match(PS_HYDRATION_IF_RE);
+    if (psIfMatch) {
+      const cond = psIfMatch[1].trim();
+      const body = psIfMatch[2].trim();
+      const condSafe = SAFE_CHECK_CMD_RE.test(cond) && !cond.includes("{") && !SINGLE_PIPE_RE.test(cond);
+      const bodyIsSafeCopy =
+        !SINGLE_PIPE_RE.test(body) &&
+        SAFE_COPY_CMD_RE.test(body) &&
+        !UNSAFE_COPY_DEST_RE.test(body);
+      const bodyIsNonSecretSafe =
+        !SINGLE_PIPE_RE.test(body) &&
+        !SECRET_TARGET_RE.test(body) &&
+        !BLOCKED_SECRET_CMD_RE.test(body);
+      if (condSafe && (bodyIsSafeCopy || bodyIsNonSecretSafe)) {
+        continue;
+      }
+      return secretReason;
+    }
+
+    if (SAFE_COPY_CMD_RE.test(segment)) {
+      if (UNSAFE_COPY_DEST_RE.test(segment)) {
+        return secretReason;
+      }
+      continue;
+    }
+
+    if (!segment.includes("{") && SAFE_CHECK_CMD_RE.test(segment)) {
+      continue;
+    }
+
+    if (BLOCKED_SECRET_CMD_RE.test(segment)) {
+      return secretReason;
+    }
+  }
+
+  return null;
 }
 
 function checkDestructiveCommand(commandLine) {
@@ -122,53 +292,8 @@ function checkDestructiveCommand(commandLine) {
     }
   }
 
-  return null;
-}
-
-function buildResponse(payload, blockReason) {
-  // 1. Claude Code format (`tool_name` / `tool_input` / `hook_event_name`)
-  if (
-    payload &&
-    (typeof payload.tool_name === "string" ||
-      typeof payload.tool_input === "object" ||
-      typeof payload.hook_event_name === "string")
-  ) {
-    if (blockReason) {
-      return {
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: blockReason
-        }
-      };
-    }
-    return null;
-  }
-
-  // 2. Cursor format (`beforeShellExecution` with top-level `command`)
-  if (payload && typeof payload.command === "string" && !payload.toolCall) {
-    if (blockReason) {
-      return {
-        permission: "deny",
-        user_message: blockReason,
-        agent_message: blockReason
-      };
-    }
-    return {
-      permission: "allow"
-    };
-  }
-
-  // 3. Antigravity / Gemini format (`toolCall` in `.agents/hooks.json`)
-  if (blockReason) {
-    return {
-      decision: "deny",
-      reason: blockReason
-    };
-  }
-  return {
-    decision: "allow"
-  };
+  // 6. Secret-Read / Exfiltration Prevention
+  return checkSecretAccess(commandLine);
 }
 
 function main() {
@@ -180,27 +305,49 @@ function main() {
   });
 
   process.stdin.on("end", () => {
-    try {
-      const payload = rawInput.trim() ? JSON.parse(rawInput) : {};
-
-      const commandLine =
-        payload?.tool_input?.command ||
-        payload?.tool_input?.CommandLine ||
-        payload?.toolCall?.args?.CommandLine ||
-        payload?.toolCall?.args?.command ||
-        payload?.command ||
-        "";
-
-      const blockReason = checkDestructiveCommand(commandLine);
-      const response = buildResponse(payload, blockReason);
-
+    if (!rawInput.trim()) {
+      const provider = detectProvider(__filename, null);
+      const response = buildResponse(provider, null);
       if (response !== null) {
         process.stdout.write(JSON.stringify(response) + "\n");
       }
       process.exit(0);
-    } catch (_err) {
-      process.exit(0);
     }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawInput);
+      if (payload === null || typeof payload !== "object") {
+        throw new Error("Hook payload must be a JSON object.");
+      }
+    } catch (_err) {
+      const provider = detectProvider(__filename, null);
+      const reason =
+        "Blocked by Android AI Workflow Foundation safety hook (fail-closed): Malformed JSON payload received on stdin.";
+      process.stderr.write(reason + "\n");
+      const response = buildResponse(provider, reason);
+      if (response !== null) {
+        process.stdout.write(JSON.stringify(response) + "\n");
+      }
+      process.exit(provider === "claude" || provider === "cursor" ? 2 : 0);
+    }
+
+    const commandLine =
+      payload?.tool_input?.command ||
+      payload?.tool_input?.CommandLine ||
+      payload?.toolCall?.args?.CommandLine ||
+      payload?.toolCall?.args?.command ||
+      payload?.command ||
+      "";
+
+    const provider = detectProvider(__filename, payload);
+    const blockReason = checkDestructiveCommand(commandLine);
+    const response = buildResponse(provider, blockReason);
+
+    if (response !== null) {
+      process.stdout.write(JSON.stringify(response) + "\n");
+    }
+    process.exit(0);
   });
 }
 
