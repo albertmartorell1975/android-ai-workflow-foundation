@@ -31,12 +31,17 @@ const PROTECTED_PATH_TEXT_RE =
   /(?:^|[\s"'`(=<>:,;{/])(?:\.\.\/)*(?:(?:\.agents|\.claude|\.cursor|\.github\/workflows)(?:\/|$|[\s"'`);,|&><}])|(?:agents\.md|constraints\.md)(?=$|[\s"'`);,|&><}]))/i;
 
 const SAFE_HELPER_SCRIPT_RE =
-  /^\s*["']?(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?["']?\s+(?:["'](?:[^"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["']|(?:[^\s"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$/i;
+  /^\s*(?:["'](?:(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?node(?:\.exe)?["']|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?)\s+(?:["'](?:[^"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["']|(?:[^\s"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$/i;
 
 const SINGLE_PIPE_RE = /(?<!\|)\|(?!\|)/;
 
-const MUTATING_CMD_RE =
-  /(?:^|[|({]\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*["']?(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?(?:tee|rm|mv|cp|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|sc|ac|ri|mi|ni|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh)(?:\.exe)?["']?(?=$|[\s"'`(/])/i;
+const MUTATING_VERBS =
+  "tee|rm|mv|cp|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|sc|ac|ri|mi|ni|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh";
+
+const MUTATING_CMD_RE = new RegExp(
+  `(?:^|[|({]\\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*(?:sudo|command|nohup|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s]+)*|busybox|if|then|elif|else|do)\\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*(?:["'](?:\\\\|(?:\\/[^"'\`/]+)+\\/|[A-Za-z]:\\/(?:[^"'\`/]+\\/)+)?(?:${MUTATING_VERBS})(?:\\.exe)?["']|(?:\\\\|(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w .-]+\\/)+)?(?:${MUTATING_VERBS})(?:\\.exe)?)(?=$|[\\s"'\`(/])`,
+  "i"
+);
 
 const INPLACE_EDIT_CMD_RE =
   /(?:^|[|({]\s*)(?:(?:sudo|command|env)\s+)*(?:sed|perl)(?:\.exe)?(?:\s+.*?)?\s+-[a-zA-Z]*i/i;
@@ -135,27 +140,45 @@ function isAbsolutePosix(p) {
   return p.startsWith("/") || /^[a-zA-Z]:\//.test(p);
 }
 
-function findWorktreeContext(sources) {
-  for (const src of sources) {
+function buildWorktreeContext(rawWt) {
+  const wtRoot = normalizePosix(rawWt.replace(/\/+$/, ""));
+  const lowerWt = wtRoot.toLowerCase();
+  const idx = lowerWt.lastIndexOf("/.worktrees/");
+  let repoRoot = "";
+  if (idx >= 0) {
+    repoRoot = wtRoot.slice(0, idx) || "/";
+  } else if (lowerWt.startsWith(".worktrees/")) {
+    repoRoot = "";
+  }
+  return { worktreeRoot: wtRoot, repoRoot };
+}
+
+function findWorktreeContext(pathSources, commandLine) {
+  for (const src of pathSources) {
     if (!src || typeof src !== "string") continue;
-    const norm = src.replace(/\\/g, "/");
-    const match = norm.match(
+    const norm = src.replace(/\\/g, "/").trim();
+    const match = norm.match(/^(.*(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/]+)(?:\/|$)/i);
+    if (match) {
+      return buildWorktreeContext(match[1]);
+    }
+  }
+
+  if (commandLine && typeof commandLine === "string") {
+    const normCmd = commandLine.replace(/\\/g, "/");
+    const quotedMatch = normCmd.match(
+      /["']([^"'`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/"'`]+)(?=\/|["'])/i
+    );
+    if (quotedMatch) {
+      return buildWorktreeContext(quotedMatch[1]);
+    }
+    const tokenMatch = normCmd.match(
       /(?:^|[\s"'`(=;,])([^\s"'`(=;,]*\.worktrees\/(?:impl|val|doc)-[^/\s"'`(=;,]+)(?=\/|[\s"'`);,|&><}]|$)/i
     );
-    if (!match) continue;
-
-    const wtRoot = normalizePosix(match[1].replace(/\/+$/, ""));
-    const lowerWt = wtRoot.toLowerCase();
-    const idx = lowerWt.lastIndexOf("/.worktrees/");
-    let repoRoot = "";
-    if (idx >= 0) {
-      repoRoot = wtRoot.slice(0, idx) || "/";
-    } else if (lowerWt.startsWith(".worktrees/")) {
-      repoRoot = "";
+    if (tokenMatch) {
+      return buildWorktreeContext(tokenMatch[1]);
     }
-
-    return { worktreeRoot: wtRoot, repoRoot };
   }
+
   return null;
 }
 
@@ -333,7 +356,7 @@ function evaluatePayload(payload) {
     payload?.command ||
     "";
 
-  const ctx = findWorktreeContext([cwd, ...targetPaths, commandLine]);
+  const ctx = findWorktreeContext([cwd, ...targetPaths], commandLine);
   if (!ctx) {
     return null;
   }

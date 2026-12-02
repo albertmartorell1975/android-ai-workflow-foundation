@@ -120,21 +120,38 @@ function Test-IsAbsolutePosix {
     return ($P.StartsWith("/") -or $P -match '^[a-zA-Z]:/')
 }
 
+function New-WorktreeContext {
+    param([string]$RawWt)
+    $wtRoot = (Normalize-PosixPath $RawWt).TrimEnd("/")
+    $lowerWt = $wtRoot.ToLowerInvariant()
+    $idx = $lowerWt.LastIndexOf("/.worktrees/")
+    $repoRoot = ""
+    if ($idx -ge 0) {
+        $repoRoot = $wtRoot.Substring(0, $idx)
+        if ([string]::IsNullOrEmpty($repoRoot)) { $repoRoot = "/" }
+    }
+    return @{ WorktreeRoot = $wtRoot; RepoRoot = $repoRoot }
+}
+
 function Find-WorktreeContext {
-    param([string[]]$Sources)
-    foreach ($src in $Sources) {
+    param(
+        [string[]]$PathSources,
+        [string]$CommandLine
+    )
+    foreach ($src in $PathSources) {
         if ([string]::IsNullOrWhiteSpace($src)) { continue }
-        $norm = $src.Replace("\", "/")
-        if ($norm -match '(?i)(?:^|[\s"''`(=;,])([^\s"''`(=;,]*\.worktrees\/(?:impl|val|doc)-[^/\s"''`(=;,]+)(?=\/|[\s"''`);,|&><}]|$)') {
-            $wtRoot = (Normalize-PosixPath $Matches[1]).TrimEnd("/")
-            $lowerWt = $wtRoot.ToLowerInvariant()
-            $idx = $lowerWt.LastIndexOf("/.worktrees/")
-            $repoRoot = ""
-            if ($idx -ge 0) {
-                $repoRoot = $wtRoot.Substring(0, $idx)
-                if ([string]::IsNullOrEmpty($repoRoot)) { $repoRoot = "/" }
-            }
-            return @{ WorktreeRoot = $wtRoot; RepoRoot = $repoRoot }
+        $norm = $src.Replace("\", "/").Trim()
+        if ($norm -match '(?i)^(.*(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/]+)(?:\/|$)') {
+            return (New-WorktreeContext -RawWt $Matches[1])
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CommandLine)) {
+        $normCmd = $CommandLine.Replace("\", "/")
+        if ($normCmd -match '(?i)["'']([^"''`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/"''`]+)(?=\/|["''])') {
+            return (New-WorktreeContext -RawWt $Matches[1])
+        }
+        if ($normCmd -match '(?i)(?:^|[\s"''`(=;,])([^\s"''`(=;,]*\.worktrees\/(?:impl|val|doc)-[^/\s"''`(=;,]+)(?=\/|[\s"''`);,|&><}]|$)') {
+            return (New-WorktreeContext -RawWt $Matches[1])
         }
     }
     return $null
@@ -275,8 +292,8 @@ foreach ($c in $cmdCandidates) {
     if ($c -is [string] -and -not [string]::IsNullOrWhiteSpace($c)) { $commandLine = $c; break }
 }
 
-$allSources = @($cwd) + $targetPaths + @($commandLine)
-$ctx = Find-WorktreeContext -Sources $allSources
+$pathSources = @($cwd) + $targetPaths
+$ctx = Find-WorktreeContext -PathSources $pathSources -CommandLine $commandLine
 
 if ($null -eq $ctx) {
     Write-HookResponse -Provider $provider -BlockReason $null
@@ -294,8 +311,9 @@ foreach ($tp in $targetPaths) {
 
 if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhiteSpace($commandLine)) {
     $protectedTextRe = '(?i)(?:^|[\s"''`(=<>:,;{/])(?:\.\.\/)*(?:(?:\.agents|\.claude|\.cursor|\.github\/workflows)(?:\/|$|[\s"''`);,|&><}])|(?:agents\.md|constraints\.md)(?=$|[\s"''`);,|&><}]))'
-    $safeHelperRe = '(?i)^\s*["'']?(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?["'']?\s+(?:["''](?:[^"''`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["'']|(?:[^\s"''`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$'
-    $mutatingCmdRe = '(?i)(?:^|[|({]\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*["'']?(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?(?:tee|rm|mv|cp|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|sc|ac|ri|mi|ni|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh)(?:\.exe)?["'']?(?=$|[\s"''`(/])'
+    $safeHelperRe = '(?i)^\s*(?:["''](?:(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?node(?:\.exe)?["'']|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?)\s+(?:["''](?:[^"''`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["'']|(?:[^\s"''`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$'
+    $mutatingVerbs = 'tee|rm|mv|cp|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|sc|ac|ri|mi|ni|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh'
+    $mutatingCmdRe = "(?i)(?:^|[|({]\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:[""'](?:\\|(?:\/[^""'``/]+)+\/|[A-Za-z]:\/(?:[^""'``/]+\/)+)?(?:$mutatingVerbs)(?:\.exe)?[""']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?(?:$mutatingVerbs)(?:\.exe)?)(?=$|[\s""'``(/])"
     $inplaceEditRe = '(?i)(?:^|[|({]\s*)(?:(?:sudo|command|env)\s+)*(?:sed|perl)(?:\.exe)?(?:\s+.*?)?\s+-[a-zA-Z]*i'
     $gitMutateRe = '(?i)\bgit(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+(?:=\S+)?))*\s+(?:apply\b|restore\b|rm\b|mv\b|checkout\s+(?:[^\s;|&]+\s+)?--(?=\s|$))'
 

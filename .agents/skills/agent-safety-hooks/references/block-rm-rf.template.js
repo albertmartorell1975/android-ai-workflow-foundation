@@ -41,8 +41,13 @@ const SECRET_INPUT_REDIR_RE = new RegExp(
 
 const SINGLE_PIPE_RE = /(?<!\|)\|(?!\|)/;
 
-const BLOCKED_SECRET_CMD_RE =
-  /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*\(?\s*(?:["']?(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?(?:cat|tac|nl|od|xxd|hexdump|strings|type|get-content|gc|head|tail|less|more|bat|grep|egrep|fgrep|rg|ag|findstr|select-string|sls|awk|gawk|sed|cut|sort|uniq|tr|base64|certutil|curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|rsync|nc|ncat|gh|node|python|python3|py|perl|ruby|pwsh|powershell|sh|bash|zsh|cmd|source)(?:\.exe)?["']?(?=$|[\s"'`(/])|\.(?=\s))/i;
+const BLOCKED_SECRET_VERBS =
+  "cat|tac|nl|od|xxd|hexdump|strings|type|get-content|gc|head|tail|less|more|bat|grep|egrep|fgrep|rg|ag|findstr|select-string|sls|awk|gawk|sed|cut|sort|uniq|tr|base64|certutil|curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|rsync|nc|ncat|gh|node|python|python3|py|perl|ruby|pwsh|powershell|sh|bash|zsh|cmd|source";
+
+const BLOCKED_SECRET_CMD_RE = new RegExp(
+  `^\\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*(?:sudo|command|nohup|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s]+)*|busybox|if|then|elif|else|do)\\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*\\(?\\s*(?:["'](?:\\\\|(?:\\/[^"'\`/]+)+\\/|[A-Za-z]:[\\\\/](?:[^"'\`\\\\/]+[\\\\/])+)?(?:${BLOCKED_SECRET_VERBS})(?:\\.exe)?["'](?=$|[\\s"'\`(/])|(?:\\\\|(?:\\/[\\w.-]+)+\\/|[A-Za-z]:[\\\\/](?:[\\w .-]+[\\\\/])+)?(?:${BLOCKED_SECRET_VERBS})(?:\\.exe)?(?=$|[\\s"'\`(/])|\\.(?=\\s))`,
+  "i"
+);
 
 const SAFE_COPY_CMD_RE =
   /^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?(?:cp|copy-item)\b/i;

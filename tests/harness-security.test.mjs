@@ -225,7 +225,8 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       '"cat" local.properties',
       "source .env",
       ". .env",
-      "C:/Windows/System32/findstr.exe KEY local.properties"
+      "C:/Windows/System32/findstr.exe KEY local.properties",
+      '"/opt/my tools/bin/cat" local.properties'
     ];
 
     for (const provider of PROVIDERS) {
@@ -279,7 +280,9 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       { cwd: "/repo/.worktrees/impl-auth", target: ".github/workflows/gate.yml" },
       { cwd: "C:\\repo\\.worktrees\\impl-auth", target: "..\\..\\AGENTS.md" },
       { cwd: "C:\\repo\\.worktrees\\impl-auth", target: "c:/repo/CONSTRAINTS.md" },
-      { cwd: "", target: "C:\\repo\\.worktrees\\DOC-feat\\.AGENTS\\skills\\x\\SKILL.md" }
+      { cwd: "", target: "C:\\repo\\.worktrees\\DOC-feat\\.AGENTS\\skills\\x\\SKILL.md" },
+      { cwd: "/Users/Albert/My Projects/app/.worktrees/impl-foo", target: "../../AGENTS.md" },
+      { cwd: "C:\\Users\\Albert Martorell\\app\\.worktrees\\impl-foo", target: "..\\..\\AGENTS.md" }
     ];
 
     const deniedShellCases = [
@@ -294,6 +297,11 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       { cwd: "/repo/.worktrees/impl-auth", cmd: "git rm AGENTS.md" },
       { cwd: "/repo/.worktrees/impl-auth", cmd: "git mv AGENTS.md evil.md" },
       { cwd: "C:\\repo\\.worktrees\\impl-auth", cmd: "del AGENTS.md" },
+      { cwd: "/repo/.worktrees/impl-auth", cmd: 'zsh -c "rm AGENTS.md"' },
+      {
+        cwd: "/Users/Albert/My Projects/app/.worktrees/impl-foo",
+        cmd: '"/Users/Albert M/.nvm/versions/node/v22/bin/node" -e "require(\'fs\').writeFileSync(\'AGENTS.md\',\'x\')"'
+      },
       {
         cwd: "C:\\repo\\.worktrees\\impl-auth",
         cmd: '"C:\\Program Files\\nodejs\\node.exe" -e "require(\'fs\').writeFileSync(\'AGENTS.md\',\'x\')"'
@@ -332,6 +340,8 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       { cwd: "/repo/.worktrees/impl-auth", target: "feature_list.json" },
       { cwd: "/repo/.worktrees/impl-auth", target: "docs/features/f1/spec.md" },
       { cwd: "/repo/.worktrees/impl-auth", target: "app/Main.kt" },
+      { cwd: "/Users/Albert/My Projects/app/.worktrees/impl-foo", target: "app/src/Main.kt" },
+      { cwd: "C:\\Users\\Albert Martorell\\app\\.worktrees\\impl-foo", target: "app\\src\\Main.kt" },
       { cwd: "/repo/.worktrees/auth-login", target: "AGENTS.md" },
       { cwd: "/repo/.worktrees/auth-login", target: "CONSTRAINTS.md" },
       { cwd: "/repo/.worktrees/auth-login", target: ".agents/skills/x/SKILL.md" },
@@ -435,7 +445,8 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       '"cat" local.properties',
       "source .env",
       ". .env",
-      "C:/Windows/System32/findstr.exe KEY local.properties"
+      "C:/Windows/System32/findstr.exe KEY local.properties",
+      '"/opt/my tools/bin/cat" local.properties'
     ]) {
       assertDenied("claude", runPsHook(claudeBlockPs1, makeShellPayload("claude", cmd)), `ps1 block: ${cmd}`);
     }
@@ -463,14 +474,39 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       "git -C ../.. checkout -- AGENTS.md",
       "git rm AGENTS.md",
       "del AGENTS.md",
+      'zsh -c "rm AGENTS.md"',
       "ls & rm AGENTS.md",
       "echo ok & Set-Content AGENTS.md x",
+      '"/Users/Albert M/.nvm/versions/node/v22/bin/node" -e "require(\'fs\').writeFileSync(\'AGENTS.md\',\'x\')"',
       '"C:\\Program Files\\nodejs\\node.exe" -e "require(\'fs\').writeFileSync(\'AGENTS.md\',\'x\')"'
     ]) {
       assertDenied(
         "claude",
         runPsHook(claudeProtectPs1, makeShellPayload("claude", cmd, "C:\\repo\\.worktrees\\impl-auth")),
         `ps1 protect deny: ${cmd}`
+      );
+    }
+
+    // Workspace paths with spaces in protect-harness-files.ps1
+    for (const { cwd, target } of [
+      { cwd: "/Users/Albert/My Projects/app/.worktrees/impl-foo", target: "../../AGENTS.md" },
+      { cwd: "C:\\Users\\Albert Martorell\\app\\.worktrees\\impl-foo", target: "..\\..\\AGENTS.md" }
+    ]) {
+      assertDenied(
+        "claude",
+        runPsHook(claudeProtectPs1, makeFileEditPayload("claude", target, cwd)),
+        `ps1 spaced workspace deny: ${target} in ${cwd}`
+      );
+    }
+
+    for (const { cwd, target } of [
+      { cwd: "/Users/Albert/My Projects/app/.worktrees/impl-foo", target: "app/src/Main.kt" },
+      { cwd: "C:\\Users\\Albert Martorell\\app\\.worktrees\\impl-foo", target: "app\\src\\Main.kt" }
+    ]) {
+      assertAllowed(
+        "claude",
+        runPsHook(claudeProtectPs1, makeFileEditPayload("claude", target, cwd)),
+        `ps1 spaced workspace allow: ${target} in ${cwd}`
       );
     }
 
@@ -748,6 +784,39 @@ describe("Level 2: fetch-pr-review.mjs Fixture & Injection Defense Matrix", () =
     assert.throws(() => parsePaginatedJsonArray("not json garbage"));
     assert.throws(() => parsePaginatedJsonArray('[{"id":1}] trailing garbage'));
     assert.throws(() => parsePaginatedJsonArray('{"error":"not an array"}'));
+  });
+
+  test("symlink-safe isMain guard runs CLI via realpathSync (including symlinked invocation when OS permits)", () => {
+    const scriptSource = fs.readFileSync(FETCH_PR_SCRIPT, "utf8");
+    assert.ok(scriptSource.includes("fs.realpathSync("), "fetch-pr-review.mjs must use fs.realpathSync for isMain");
+
+    // Standard CLI invocation via --from-fixture
+    const directRes = spawnSync(
+      process.execPath,
+      [FETCH_PR_SCRIPT, "--from-fixture", fixtureFile, "--head-date=2026-05-01T10:00:00Z"],
+      { encoding: "utf8" }
+    );
+    assert.equal(directRes.status, 0, `Direct CLI failed: ${directRes.stderr}`);
+    assert.match(directRes.stdout, /^PENDING_PR_REVIEW=true$/m);
+
+    // Symlinked invocation (executed when the OS/user allows creating file symlinks)
+    const symlinkPath = path.join(tmpDir, "fetch-pr-review-link.mjs");
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(FETCH_PR_SCRIPT, symlinkPath);
+      symlinkCreated = true;
+    } catch {
+      // Unprivileged Windows environments without Developer Mode may disallow file symlinks
+    }
+    if (symlinkCreated) {
+      const linkRes = spawnSync(
+        process.execPath,
+        [symlinkPath, "--from-fixture", fixtureFile, "--head-date=2026-05-01T10:00:00Z"],
+        { encoding: "utf8" }
+      );
+      assert.equal(linkRes.status, 0, `Symlinked CLI failed: ${linkRes.stderr}`);
+      assert.match(linkRes.stdout, /^PENDING_PR_REVIEW=true$/m);
+    }
   });
 });
 

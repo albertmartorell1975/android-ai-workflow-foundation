@@ -22,7 +22,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const DEFAULT_MAX_BODY_CHARS = 4000;
@@ -578,7 +578,20 @@ function main() {
   }
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+function resolveRealFileUrl(filePath) {
+  if (!filePath) {
+    return null;
+  }
+  try {
+    return pathToFileURL(fs.realpathSync(filePath)).href;
+  } catch {
+    return pathToFileURL(path.resolve(filePath)).href;
+  }
+}
+
+const isMain =
+  Boolean(process.argv[1]) &&
+  resolveRealFileUrl(process.argv[1]) === resolveRealFileUrl(fileURLToPath(import.meta.url));
 if (isMain) {
   main();
 }
