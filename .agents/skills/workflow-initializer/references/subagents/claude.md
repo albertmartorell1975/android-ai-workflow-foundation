@@ -2,6 +2,8 @@
 
 When **Claude Code** is selected, materialize the four subagent files under `.claude/agents/`. Claude Code natively supports `isolation: worktree`, terminal accent `color`, `disallowedTools`, and `skills:`:
 
+> Note: `disallowedTools` applies strictly to `workflow-validator` and `workflow-documenter` in Claude Code — the main agent, `workflow-orchestrator`, `workflow-planner`, and `workflow-implementer` retain full web access (and Cursor/Antigravity do not use `disallowedTools` frontmatter).
+
 ## 1. `.claude/agents/workflow-planner.md`
 ```markdown
 ---
