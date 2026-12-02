@@ -64,9 +64,10 @@ Every agent and subagent MUST prefix its responses and `PROGRESS.md` entries wit
 
 ## `.github/workflows/gate.yml`
 
-- **Purpose**: Deterministic GitHub Actions Quality Gate for Pull Requests. Executes a headless, non-interactive check in the cloud (checkout -> verify `AGENTS.md` referenced paths exist -> JDK setup -> Gradle cache -> `testDebugUnitTest` and `lintDebug`). Unlike the AI-driven `@compiler` skill (which runs in the local IDE with code analysis, Compose previews, and optional asset generation), `gate.yml` is a pure CI script running on GitHub infrastructure with zero AI intervention.
+- **Purpose**: Deterministic GitHub Actions Quality Gate for Pull Requests. Executes two parallel headless jobs under least-privilege `permissions` (`contents: read`): `verify` (shallow checkout -> verify `AGENTS.md` referenced paths exist -> JDK setup -> Gradle cache -> `testDebugUnitTest` and `lintDebug`) and `secrets-scan` (full-history checkout -> pinned open-source Gitleaks CLI `v8.24.2` scanning the PR commit range). Unlike the AI-driven `@compiler` skill (which runs in the local IDE with code analysis, Compose previews, and optional asset generation), `gate.yml` is a pure CI script running on GitHub infrastructure with zero AI intervention.
 - **JDK Configuration**: Defaults to JDK 17 (the mandatory baseline for AGP 8.x+ and Kotlin 2.0). If the project specifies `jvmToolchain(21)` or targets Android SDK 36+, configure `java-version: '21'`.
 - **Product Flavors**: Defaults to `testDebugUnitTest` and `lintDebug`. If the repository defines `productFlavors` (e.g., `pre` / `pro`), inspect Gradle build files and adapt the verification commands in `AGENTS.md`, `PROGRESS.md`, `feature_list.json`, and `gate.yml` to the target debug flavor (e.g., `./gradlew testPreDebugUnitTest lintPreDebug --parallel --build-cache --configuration-cache`).
+- **Secret-Scan False Positives**: In unit tests, use synthetic placeholder strings (never real provider key prefixes), or append `// gitleaks:allow` on an intentional dummy fixture line.
 - **Lifecycle**: Inspected and materialized **once** during repository harness initialization by `@harness-starter`. Standard feature commits in `@workflow-orchestrator` and `@git-governance` never create or alter CI workflows.
 
 ```yaml
@@ -77,6 +78,9 @@ on:
     branches:
       - develop
       - main
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -130,6 +134,34 @@ jobs:
 
       - name: Run Canonical Gate Command
         run: ./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache
+
+  secrets-scan:
+    name: Scan PR Commits for Secrets (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GITLEAKS_VERSION: "8.24.2"
+
+    steps:
+      - name: Checkout repository with full commit history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download pinned Gitleaks CLI
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          chmod +x gitleaks
+
+      - name: Scan PR commit range for secrets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ./gitleaks git . --redact --verbose --log-opts="${BASE_SHA}..${HEAD_SHA}"
 ```
 
 ## `PROGRESS.md`

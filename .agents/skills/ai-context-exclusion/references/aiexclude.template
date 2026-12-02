@@ -3,9 +3,22 @@
 # ==========================================
 # File: .aiexclude
 # Format: Gitignore-style patterns
+# NOTE: Never exclude .worktrees/ here — subagent worktrees must stay readable by AI tools
+#       (.worktrees/ belongs strictly in .gitignore).
 
-# 1. Local / Developer-specific Configuration
+# 1. Local / Developer-specific Configuration & Secrets
 local.properties
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+keystore.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/service-account*.json
 
 # 2. Build Outputs & Generated Files
 /build/
@@ -24,23 +37,14 @@ local.properties
 .DS_Store
 
 # ==========================================
-# 6. Project-Specific Additions (Examples)
+# 6. Project-Specific Additions (Opt-In Examples)
 # ==========================================
-# Environment / Secrets
-# .env
-# .env.*
+# Additional Secrets / Credentials
 # **/secrets.*
 # **/credentials.*
 #
-# Android / Firebase
+# Android / Firebase (Opt-In: contains non-secret client config needed for Gradle builds)
 # **/google-services.json
-# **/service-account*.json
-#
-# Signing / Certificates
-# **/*.jks
-# **/*.keystore
-# **/*.p12
-# **/*.pfx
 #
 # Private / Sensitive Data
 # **/private/
@@ -48,7 +52,7 @@ local.properties
 # **/confidential/
 # **/production-data/
 #
-# Other Sensitive Files
+# Broad Source-Matching Patterns (Opt-In only — may match Kotlin files like TokenRepository.kt)
 # **/*api-key*
 # **/*token*
 # **/*password*

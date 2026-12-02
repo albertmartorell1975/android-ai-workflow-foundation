@@ -3,10 +3,23 @@
   "hooks": {
     "beforeShellExecution": [
       {
-        "command": "node .cursor/hooks/block-rm-rf.js"
+        "command": "node .cursor/hooks/block-rm-rf.js",
+        "failClosed": true
       },
       {
-        "command": "node .cursor/hooks/check-agents-size.js"
+        "command": "node .cursor/hooks/protect-harness-files.js",
+        "failClosed": true
+      },
+      {
+        "command": "node .cursor/hooks/check-agents-size.js",
+        "failClosed": true
+      }
+    ],
+    "preToolUse": [
+      {
+        "matcher": "Write|StrReplace|Delete",
+        "command": "node .cursor/hooks/protect-harness-files.js",
+        "failClosed": true
       }
     ]
   }

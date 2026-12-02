@@ -141,7 +141,21 @@ git worktree add -B wt/doc-<feature-id> .worktrees/doc-<feature-id> wt/impl-<fea
 
 ## 5. Step E: Consolidation & Worktree Cleanup (Orchestrator)
 Once `workflow-documenter` finishes:
-1. Remove temporary worktrees and purge untracked build caches:
+1. **Protected-Path Consolidation Diff Guard (MANDATORY BEFORE MERGE)**:
+   Before running `git merge --squash wt/doc-<feature-id>` or removing worktrees, inspect every path modified by the subagent branches:
+   ```bash
+   git diff --name-only feature/<feature-id>..wt/doc-<feature-id>
+   ```
+   Normalize separators to `/` (case-insensitive) and verify **ZERO** modified, added, or deleted paths match the **Protected Path Set**:
+   - `.agents/**`
+   - `.claude/**`
+   - `.cursor/**`
+   - `.github/workflows/**`
+   - `AGENTS.md`
+   - `CONSTRAINTS.md`
+
+   **Abort Behavior**: If any path matches the protected set, **abort consolidation immediately** (do NOT merge `wt/doc-<feature-id>`), keep `.worktrees/*-<feature-id>` and `wt/*-<feature-id>` intact for forensic inspection, and escalate to the human developer as a harness security violation.
+2. Remove temporary worktrees and purge untracked build caches:
    ```bash
    git worktree remove .worktrees/impl-<feature-id> --force
    git worktree remove .worktrees/val-<feature-id> --force 2>/dev/null || true
@@ -156,9 +170,9 @@ Once `workflow-documenter` finishes:
    Remove-Item -Path ".worktrees/impl-<feature-id>", ".worktrees/val-<feature-id>", ".worktrees/doc-<feature-id>" -Recurse -Force -ErrorAction SilentlyContinue
    if ((Test-Path ".worktrees") -and ((Get-ChildItem ".worktrees" -Force | Measure-Object).Count -eq 0)) { Remove-Item ".worktrees" -Force }
    ```
-2. Bring changes onto `feature/<feature-id>` (`git merge --squash wt/doc-<feature-id>` + `git reset`), update `spec.md` (`[x]` + `accepted`), `PROGRESS.md`, `feature_list.json` (`accepted`), and durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md` if required by `spec.md`), and create atomic layer commits via `git-governance`.
-3. If build files were modified, run `./gradlew prepareKotlinBuildScriptModel --build-cache`.
-4. Delete temporary branches: `git branch -D wt/impl-<feature-id> wt/val-<feature-id> wt/doc-<feature-id>`.
+3. Bring changes onto `feature/<feature-id>` (`git merge --squash wt/doc-<feature-id>` + `git reset`), update `spec.md` (`[x]` + `accepted`), `PROGRESS.md`, `feature_list.json` (`accepted`), and durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md` if required by `spec.md`), and create atomic layer commits via `git-governance`.
+4. If build files were modified, run `./gradlew prepareKotlinBuildScriptModel --build-cache`.
+5. Delete temporary branches: `git branch -D wt/impl-<feature-id> wt/val-<feature-id> wt/doc-<feature-id>`.
 
 ---
 
@@ -166,7 +180,7 @@ Once `workflow-documenter` finishes:
 When the developer conducts code review on an open PR (across 1 or $N$ review rounds) and requests revisions:
 1. **Persist the Review Brief**:
    - **Never edit application code in the root workspace**.
-   - Extract GitHub feedback per [PR Review Loop](pr-review-loop.md) (Shared Step 0 endpoints), check out `feature/<feature-id>`, append `## PR Review Round #N` to `docs/features/<feature-id>/validator/pr-review.md`, set `feature_list.json` status to `"in_progress"` (`repair_attempts = 0`), and commit the brief to `feature/<feature-id>`.
+   - Extract trusted GitHub feedback via `node .agents/skills/workflow-orchestrator/scripts/fetch-pr-review.mjs --pr <pr> --base-sha <headRefOid>` per [PR Review Loop](pr-review-loop.md) (honoring the `pr-review.md` Trust Boundary Rule), check out `feature/<feature-id>`, append `## PR Review Round #N` to `docs/features/<feature-id>/validator/pr-review.md`, set `feature_list.json` status to `"in_progress"` (`repair_attempts = 0`), and commit the brief to `feature/<feature-id>`.
 2. **Re-spawn Implementer Worktree**:
    ```bash
    git fetch origin feature/<feature-id>
@@ -178,6 +192,7 @@ When the developer conducts code review on an open PR (across 1 or $N$ review ro
    - 🟢 **Validator**: Evaluates changes in `.worktrees/val-<feature-id>` branched from `wt/impl-<feature-id>` (with environment and compiled APK hydration + emulator pre-install per Step C), auditing both the Round `#N` delta and cumulative feature state. Bounded repair loop applies (`MAX_REPAIR_ATTEMPTS = 2`).
    - 🔷 **Documenter**: Enriches English KDoc on modified/extracted `.kt` classes in `.worktrees/doc-<feature-id>` (Orchestrator synchronizes `spec.md` / `ARCHITECTURE.md` during Step 4 Consolidation).
 4. **Incremental Consolidation & PR Update**:
+   - Run the mandatory **Protected-Path Consolidation Diff Guard** from Step E (`git diff --name-only feature/<feature-id>..wt/doc-<feature-id>`) and abort immediately (preserving worktrees/branches and escalating to the developer) if any file under `.agents/**`, `.claude/**`, `.cursor/**`, `.github/workflows/**`, `AGENTS.md`, or `CONSTRAINTS.md` was touched.
    - Merge `wt/doc-<feature-id>` into `feature/<feature-id>` applying **only the Round `#N` delta** via atomic layer commits (`refactor(domain)`, `refactor(data)`, `fix(ui)`, `docs`).
    - Push delta to remote: `git push origin feature/<feature-id>` (outside sandbox, `BypassSandbox: true`).
    - Remove temporary worktrees and delete `wt/*` branches, **staying on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`):
