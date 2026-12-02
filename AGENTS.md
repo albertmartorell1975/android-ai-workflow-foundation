@@ -12,6 +12,7 @@ Before modifying skills, catalog plugins, templates, or documentation, consult:
 
 * `README.md` — Framework architecture, installation, visual role badges, human-in-the-loop philosophy, execution modes, and multi-provider adaptation.
 * `docs/overview.md` — Complete architectural design, modular layers, execution modes, and the 5-role `git worktree` pipeline.
+* `docs/security.md` — Unified security architecture, threat model, provider capability matrix, Android AppSec guardrails, and explicit boundaries.
 * `.agents/skills/README.md` — Canonical index of Active Foundation Skills and Optional Catalog Skills.
 
 ## Repository Structure & Modules

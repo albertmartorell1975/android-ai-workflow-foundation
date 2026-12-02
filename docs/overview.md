@@ -82,6 +82,8 @@ During project initialization, the Foundation installs provider-native lifecycle
 * **`check-agents-size.js` (`AGENTS.md` Size Guard)**: Blocks `git commit` if `AGENTS.md` exceeds 120 lines or 6 KB to prevent context window degradation.
 * **Custom Hooks (`@hook-creator`)**: Additional project-specific hooks can be authored on demand for any of the three providers.
 
+> For the complete threat model, provider security matrix, Android AppSec guardrails, and explicit security boundaries, see **[Security Architecture & Threat Model](security.md)**.
+
 ### 2. `build-brief` & `harness-starter`
 * **`build-brief`**: Conducts a structured one-question-at-a-time discovery interview for new products or major modules, producing `CONTEXT.md`, `docs/build-brief.md`, `docs/domain-model.md`, and `DESIGN.md`.
 * **`harness-starter`**: Derives `AGENTS.md`, `PROGRESS.md`, `CONSTRAINTS.md`, atomic human-reviewable `feature_list.json` PR slices (`depends_on`, zero piggybacking), `.gitattributes` (`linguist-generated=true` for Roborazzi PNGs, Room schemas, and validator reports), and the least-privilege `.github/workflows/gate.yml` (`permissions: contents: read`, running Gradle `verify` alongside a parallel pinned Gitleaks CLI `secrets-scan` job) plus `docs/features/<feature-id>/` directories, either from `build-brief` discovery docs or directly from an existing Android codebase.

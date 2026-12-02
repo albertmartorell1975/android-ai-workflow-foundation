@@ -166,6 +166,7 @@ your-android-project/
 ## 📚 Detailed Documentation & Contributing
 
 * **[Architecture & Engine Overview](docs/overview.md)** — Modular layers, worktree pipeline internals, and full testing matrix.
+* **[Security Architecture & Threat Model](docs/security.md)** — Unified map of agentic harness defenses, provider capability matrix, Android AppSec guardrails, and explicit boundaries.
 * **[Canonical Skills Index](.agents/skills/README.md)** — Complete catalog of active Foundation skills and optional catalog plugins.
 * **[Git Worktree Lifecycle](.agents/skills/workflow-orchestrator/references/worktree-lifecycle.md)** — Shell workflows for hydration, APK transfer, and consolidation.
 * **[Operational Modes](.agents/skills/workflow-orchestrator/references/operational-modes.md)** & **[PR Review Loop](.agents/skills/workflow-orchestrator/references/pr-review-loop.md)** — Preconditions, report schema, and `depends_on` PR gating rules.
