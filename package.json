@@ -3,7 +3,8 @@
   "version": "2.0.0",
   "description": "Unified Multi-Agent Workflow Foundation for Android. Combines Clean Architecture guardrails, project harness tracking, and isolated git worktree subagents (orchestrator, planner, implementer, validator, documenter).",
   "scripts": {
-    "postinstall": "echo \">>> MOTOR INSTALLED. Run 'Activate workflow-initializer' in your AI IDE to configure the Unified Multi-Agent Foundation Workflow.\""
+    "postinstall": "echo \">>> MOTOR INSTALLED. Run 'Activate workflow-initializer' in your AI IDE to configure the Unified Multi-Agent Foundation Workflow.\"",
+    "test": "node --test tests/*.test.mjs"
   },
   "agent-skills": {
     "skills": {
