@@ -3,7 +3,7 @@ name: ai-context-exclusion
 description: Provider-agnostic AI context exclusion governance across Gemini, Cursor, and Claude Code. Translates semantic exclusion rules between provider formats (.aiexclude, .cursorignore, .claude/settings.json).
 metadata:
   author: Albert Martorell Garcia
-  version: 1.1.0
+  version: 1.2.0
   keywords:
   - context-exclusion
   - aiexclude
@@ -14,7 +14,7 @@ metadata:
 ---
 # AI Context Exclusion Governance
 
-This skill manages provider-agnostic AI context exclusion policies for Android projects. It ensures that sensitive developer files, build artifacts, local configurations, and private credentials are excluded from the AI agent's context regardless of which AI assistant or IDE tool is used.
+This skill manages provider-agnostic AI context exclusion policies for Android projects. It ensures that sensitive developer files, `.env` secrets, signing keystores, service accounts, build artifacts, and local configurations are recursively excluded from the AI agent's context regardless of which AI assistant or IDE tool is used — without hiding `.env.example`/`.env.sample`/`.env.template`, `google-services.json`, Kotlin source files, or `.worktrees/` subagent workspaces.
 
 ## Supported Providers & Formats
 
@@ -62,13 +62,22 @@ When invoked during project kickoff (e.g. delegated from `workflow-initializer`)
 
 When converting or synchronizing exclusion rules between providers, translate the **semantic rules**, not simple string copies.
 
+### Non-Negotiable Safety & Non-Interference Constraints
+* **NEVER exclude `.worktrees/**`** in `.aiexclude`, `.cursorignore`, or `.claude/settings.json`. Subagents (`workflow-implementer`, `workflow-validator`, `workflow-documenter`) execute inside `.worktrees/*` and require full AI tool readability there; `.worktrees/` belongs strictly in `.gitignore`.
+* **Preserve safe templates**: `.env.example`, `.env.sample`, and `.env.template` MUST remain readable across all providers.
+* **Keep opt-in patterns commented out by default**: Do NOT activate `**/google-services.json` or broad filename globs (`**/*token*`, `**/*password*`, `**/*api-key*`) in the baseline, as they can break Firebase Gradle inspection or hide Kotlin source files like `TokenRepository.kt`.
+
 ### 1. Gitignore Style (`.aiexclude` ↔ `.cursorignore`)
-Since both `.aiexclude` and `.cursorignore` use standard Gitignore-style matching, rules can be synchronized directly line-by-line while preserving comment blocks.
+Since both `.aiexclude` and `.cursorignore` use standard Gitignore-style matching, rules can be synchronized directly line-by-line while preserving comment blocks and negation rules (`!.env.example`, `!.env.sample`, `!.env.template`).
 
 ### 2. Gitignore Style → Claude Code (`.claude/settings.json`)
-Convert Gitignore entries into `Read(...)` strings inside the `permissions.deny` array:
+Convert Gitignore entries into recursive `Read(...)` strings inside the `permissions.deny` array:
 
-* `local.properties` → `"Read(./local.properties)"`
+* `local.properties` → `"Read(**/local.properties)"`
+* `.env`, `.env.*` + `!.env.{example,sample,template}` → expand to explicit environment entries (`"Read(**/.env)"`, `"Read(**/.env.local)"`, `"Read(**/.env.development)"`, `"Read(**/.env.staging)"`, `"Read(**/.env.production)"`, `"Read(**/.env.*.local)"`). **NEVER** emit `"Read(**/.env.*)"`, because Claude Code `permissions.deny` does not support `!` negation rules and would block `.env.example`.
+* `keystore.properties` → `"Read(**/keystore.properties)"`
+* `**/*.jks`, `**/*.keystore`, `**/*.p12`, `**/*.pfx` → `"Read(**/*.jks)"`, `"Read(**/*.keystore)"`, `"Read(**/*.p12)"`, `"Read(**/*.pfx)"`
+* `**/service-account*.json` → `"Read(**/service-account*.json)"`
 * `/build/` or `build/` → `"Read(./build/**)"`
 * `/.cxx/` → `"Read(./.cxx/**)"`
 * `*.iml` → `"Read(./*.iml)"`
@@ -83,7 +92,11 @@ When writing to `.claude/settings.json`:
 ### 3. Claude Code (`.claude/settings.json`) → Gitignore Style (`.aiexclude` / `.cursorignore`)
 Extract `Read(...)` strings from `permissions.deny` and map back to Gitignore patterns:
 
-* `"Read(./local.properties)"` → `local.properties`
+* `"Read(**/local.properties)"` → `local.properties`
+* Explicit `Read(**/.env)` + `Read(**/.env.local)` / `development` / `staging` / `production` / `*.local` → `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `!.env.template`
+* `"Read(**/keystore.properties)"` → `keystore.properties`
+* `"Read(**/*.jks)"`, `"Read(**/*.keystore)"`, `"Read(**/*.p12)"`, `"Read(**/*.pfx)"` → `**/*.jks`, `**/*.keystore`, `**/*.p12`, `**/*.pfx`
+* `"Read(**/service-account*.json)"` → `**/service-account*.json`
 * `"Read(./build/**)"` or `"Read(./build/*)"` → `/build/`
 * `"Read(./*.iml)"` → `*.iml`
 
@@ -99,13 +112,13 @@ When a developer switches AI providers (e.g., Gemini → Cursor → Claude Code 
    - Create only the target provider's configuration file.
    - Apply semantic conversion according to the Format Translation Rules.
    - Do not delete old configuration files unless requested by the user, but ensure the new provider file is fully active.
-4. **Verify Baseline Integrity**: Confirm that all core baseline entries (`local.properties`, `/build/`, `.gradle/`, `.idea/`, `.DS_Store`) remain protected in the target format.
+4. **Verify Baseline Integrity**: Confirm that all core baseline entries (`local.properties`, `.env` / `.env.*` with `.env.{example,sample,template}` preserved, `keystore.properties`, `**/*.{jks,keystore,p12,pfx}`, `**/service-account*.json`, `/build/`, `.gradle/`, `.idea/`, `.DS_Store`) remain protected in the target format, and `.worktrees/` is NOT excluded.
 
 ---
 
 ## Actionable Checklist for Context Exclusion
 - [ ] If no AI provider is specified or ambiguous, prompt the user interactively using the `ask_user` tool (`Gemini`, `Cursor`, or `Claude Code`).
 - [ ] Ensure only the selected provider's configuration file is created or updated.
-- [ ] Verify common baseline rules are enforced.
-- [ ] When switching providers, perform semantic translation between formats.
-- [ ] If updating `.claude/settings.json`, perform a safe merge without overwriting existing settings.
+- [ ] Verify recursive baseline secret rules (`local.properties`, `.env`, `keystore.properties`, keystores, `service-account*.json`) are active while `.env.{example,sample,template}` remain readable.
+- [ ] Confirm `.worktrees/` is NEVER excluded in AI context files (belongs in `.gitignore` only) and `google-services.json` / broad globs remain opt-in.
+- [ ] When switching providers, perform semantic translation between formats and safely merge `.claude/settings.json` without overwriting existing `hooks` or `permissions`.
