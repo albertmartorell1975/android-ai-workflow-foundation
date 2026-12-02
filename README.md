@@ -28,7 +28,7 @@ The initializer inspects your module topology (*Layer-Based* vs. *Feature-First*
 
 ### 3. Set Up Discovery & Project Harness
 * **New product / MVP:** Run `@build-brief` for guided discovery (`CONTEXT.md`, `docs/build-brief.md`, `docs/domain-model.md`, `DESIGN.md`), then run `@harness-starter`.
-* **Existing Android codebase:** Run `@harness-starter` directly. In both cases, it generates `PROGRESS.md`, `CONSTRAINTS.md`, atomic PR-sized `feature_list.json` slices, `docs/features/<feature-id>/` folders, `.gitattributes` (collapsing snapshots/schemas/validator reports in PR diffs), and the CI quality gate (`.github/workflows/gate.yml`) in your Android repository.
+* **Existing Android codebase:** Run `@harness-starter` directly. In both cases, it generates `PROGRESS.md`, `CONSTRAINTS.md`, atomic PR-sized `feature_list.json` slices, `docs/features/<feature-id>/` folders, `.gitattributes` (collapsing snapshots/schemas/validator reports in PR diffs), and the least-privilege CI quality gate (`.github/workflows/gate.yml`, running Gradle verification alongside a parallel pinned Gitleaks CLI `secrets-scan` job) in your Android repository.
 * **Start building:** Invoke `@workflow-orchestrator` with a specific feature request (Standalone Mode) or `"continue"` to process `feature_list.json` / pending PR reviews.
 
 ### Updating an Existing Project
@@ -48,11 +48,12 @@ When the Foundation releases new or updated skills, propagate them to a consumin
 | **Claude Code** | `.claude/agents/workflow-*.md` | `.claude/settings.json` + `.claude/hooks/*.js` | `.claude/settings.json` |
 | **Cursor** | `.cursor/agents/workflow-*.md` | `.cursor/hooks.json` + `.cursor/hooks/*.js` | `.cursorignore` |
 
-* **🛡 Automated Safety Hooks (installed out of the box):**
-  * `block-rm-rf.js`: Blocks destructive shell commands (`rm -rf`, `git reset --hard`, `git clean -f`, force pushes, and autonomous `gh pr merge`).
+* **🛡 Automated Safety Hooks (installed out of the box, fail-closed on malformed JSON):**
+  * `block-rm-rf.js`: Blocks destructive shell commands (`rm -rf`, `git reset --hard`, `git clean -f`, force pushes, and autonomous `gh pr merge`) as well as shell secret-read/exfiltration attempts (`local.properties`, `.env*`, `keystore.properties`, keystores, `service-account*.json`), while preserving safe non-piped worktree hydration (`cp`/`Copy-Item`, existence checks, `git check-ignore`).
+  * `protect-harness-files.js`: Scoped strictly to subagent worktrees (`.worktrees/{impl,val,doc}-*`) to block file-edit or shell mutations against protected governance, hook, and CI files (`.agents/`, `.claude/`, `.cursor/`, `.github/workflows/`, `AGENTS.md`, `CONSTRAINTS.md`), with zero interference on the root workspace or Parallel Wave worktrees.
   * `check-agents-size.js`: Blocks `git commit` if `AGENTS.md` exceeds **120 lines or 6 KB** to prevent context rot.
   * *Custom hooks:* Project-specific hooks can be authored on demand using `@hook-creator` from the optional catalog.
-* **🔒 Context Exclusion:** Automatically keeps `local.properties`, `.worktrees/`, `.gradle/`, and `build/` out of the AI context, and translates rules if you switch providers later.
+* **🔒 Context Exclusion:** Recursively keeps secrets (`local.properties`, `.env`/`.env.*`, `keystore.properties`, `**/*.{jks,keystore,p12,pfx}`, `**/service-account*.json`), `.gradle/`, and `build/` out of AI context without blinding `.worktrees/` subagents or `.env.example` (`.worktrees/` is ignored in `.gitignore`, not AI context; `google-services.json` stays commented opt-in), and translates rules if you switch providers later.
 
 ---
 
@@ -94,7 +95,7 @@ flowchart TD
 
 | Role | Core Skill | Execution Scope | Responsibilities |
 | :--- | :--- | :--- | :--- |
-| 🟣 **Orchestrator** | `workflow-orchestrator` | Feature branch (`feature/<id>`) | Coordinates queue & `depends_on` PR gates, hydrates worktrees/APKs, auto-starts a compatible emulator (`ensure-emulator.mjs`, leaving it open after hygiene reset), enforces checkpoints & repair loops (`MAX_REPAIR_ATTEMPTS = 2`), updates harness & project `.md` docs, creates atomic commits (`@git-governance`), opens PRs while staying on `feature/<id>` in sequential mode, and syncs `<base_branch>` upon merge. |
+| 🟣 **Orchestrator** | `workflow-orchestrator` | Feature branch (`feature/<id>`) | Coordinates queue & `depends_on` PR gates, hydrates worktrees/APKs, auto-starts a compatible emulator (`ensure-emulator.mjs`, leaving it open after hygiene reset), enforces checkpoints, repair loops (`MAX_REPAIR_ATTEMPTS = 2`), and a Stage 5 protected-path consolidation diff guard before merging `wt/doc-<id>`, updates harness & project `.md` docs, creates atomic commits (`@git-governance`), opens PRs while staying on `feature/<id>` in sequential mode, and syncs `<base_branch>` upon merge. |
 | 🔵 **Planner** | `workflow-planner` | Clean context (`docs/features/<id>/`) | Evaluates semantic PR reviewability via `Expected File Changes` (excluding visual/snapshot/schema assets, proposing sequential `depends_on` sub-slices when needed), asks up to 3 blocking questions, and writes `spec.md`. Never writes app code. |
 | 🟡 **Implementer** | `workflow-implementer` | `.worktrees/impl-<id>` | Implements Clean Architecture layers (`Domain -> Data -> UseCase -> UI`), converts `ui/resources/` assets to `.webp`, writes JVM tests, and runs `@compiler` checks. |
 | 🟢/🔴 **Validator** | `workflow-validator` | `.worktrees/val-<id>` | Strictly read-only adversarial auditor across **4 levels** (Spec, Security & Zero-Piggybacking Scope, `@compiler`/Tests + 18 Architecture/SOLID & Process Death triggers, and `@android-cli` emulator runtime with deterministic `run-probe.mjs` Activity recreation & LMK process-death probes and feature-scoped visual checks). Emits `accept`, `revise` + Repair Brief, or `block`. |
@@ -107,7 +108,7 @@ flowchart TD
 ### Execution Modes
 1. **Mode A — Standalone Feature:** Request any feature directly (*"Implement User Profile screen"*). The orchestrator audits open PRs first, registers/selects the feature in `feature_list.json`, enforces any `depends_on` PR gates, and runs the full pipeline through automatic PR creation.
 2. **Mode B — Backlog Queue (`feature_list.json`):** Prioritizes pending PR reviews (`review-fix`), resumes `in_progress`/`passing` work, and picks the next `not_started` feature whose `depends_on` are all `accepted`, PR-clean, and merged into `develop`.
-3. **Mode C — Post-PR Review Loop (`review-fix`):** Leave inline or general comments on an open PR on GitHub (`Comment` -> `Submit review`) and tell `@workflow-orchestrator` to *continue*. It automatically extracts new comments via `gh api`, logs `## PR Review Round #N` in `pr-review.md`, runs `Implementer -> Validator -> Documenter` (never the Planner, keeping the existing `spec.md` contract intact), and pushes only the round delta. If a PR is closed without merging (`CLOSED`), the orchestrator rolls back `feature/<id>` cleanly to `not_started`.
+3. **Mode C — Post-PR Review Loop (`review-fix`):** Leave inline or general comments on an open PR on GitHub (`Comment` -> `Submit review`) and tell `@workflow-orchestrator` to *continue*. It automatically extracts new unresolved comments through `fetch-pr-review.mjs` (enforcing an `OWNER`/`MEMBER`/`COLLABORATOR` allowlist, excluding bots unless opted in via `--allow-authors`, and wrapping trusted bodies in `<untrusted_pr_comment>` trust-boundary delimiters), logs `## PR Review Round #N` in `pr-review.md`, runs `Implementer -> Validator -> Documenter` (never the Planner, keeping the existing `spec.md` contract intact), and pushes only the round delta. If a PR is closed without merging (`CLOSED`), the orchestrator rolls back `feature/<id>` cleanly to `not_started`.
 
 *(Autonomous `gh pr merge` is strictly prohibited at all times—merging is 100% human-owned. See [PR Review Loop](.agents/skills/workflow-orchestrator/references/pr-review-loop.md) for full details.)*
 
@@ -145,7 +146,7 @@ your-android-project/
 ├── CONSTRAINTS.md                      # Durable MUST / MUST NOT architectural rules
 ├── feature_list.json                   # Atomic PR-sized backlog queue, depends_on, checkpoints & status
 ├── .gitattributes                      # Collapses Roborazzi PNGs, Room schemas & validator reports in PR diffs
-├── .github/workflows/gate.yml          # CI quality gate triggered on PRs
+├── .github/workflows/gate.yml          # Least-privilege CI gate (Gradle verify + Gitleaks secrets-scan)
 └── docs/features/<feature-id>/
     ├── spec.md                         # Unified contract (Given/When/Then + layers + test plan)
     ├── ui/
@@ -168,7 +169,7 @@ your-android-project/
 * **[Canonical Skills Index](.agents/skills/README.md)** — Complete catalog of active Foundation skills and optional catalog plugins.
 * **[Git Worktree Lifecycle](.agents/skills/workflow-orchestrator/references/worktree-lifecycle.md)** — Shell workflows for hydration, APK transfer, and consolidation.
 * **[Operational Modes](.agents/skills/workflow-orchestrator/references/operational-modes.md)** & **[PR Review Loop](.agents/skills/workflow-orchestrator/references/pr-review-loop.md)** — Preconditions, report schema, and `depends_on` PR gating rules.
-* **Evolving & Maintaining the Foundation:** Use `@foundation-evolve` to promote refined skills from a consuming Android project back to this repository. Contributors modifying this repo directly must follow [AGENTS.md](AGENTS.md).
+* **Evolving & Maintaining the Foundation:** Use `@foundation-evolve` to promote refined skills from a consuming Android project back to this repository. Contributors modifying this repo directly must follow [AGENTS.md](AGENTS.md) and verify changes with `npm test` (zero-dependency `node:test` security & integrity suite).
 
 ---
 
