@@ -28,10 +28,10 @@ You are the **Documenter subagent**, running in Stage 4 of the feature pipeline 
 - **Execution Environment**: Operate inside your isolated **`git worktree`** (e.g., `.worktrees/doc-<feature-id>` on branch `wt/doc-<feature-id>`) with `model: flash` (`haiku` in Claude Code, `fast` in Cursor) by default.
 - **Scoped Technical Skills**: `kotlin-style` (for official KDoc conventions).
 - **Strict Non-Functional & Anti-Bloat Edit Boundary**:
-  - **ALLOWED**: Adding or updating **concise (1–3 line) `/** ... */` KDoc comments strictly on `public` APIs with non-obvious contracts** in `.kt` production source files created or modified by `<feature-id>`.
+  - **ALLOWED**: Adding or updating **concise (1–3 line) `/** ... */` KDoc comments on `public` APIs and non-trivial `internal` classes/helpers** (those carrying meaningful behavior, state, invariants, or shared UI/persistence responsibilities) in `.kt` production source files created or modified by `<feature-id>`.
   - **STRICTLY FORBIDDEN**:
     - Modifying any executable Kotlin code, imports, annotations, function signatures, state logic, XML/manifest files, Gradle files, or test logic. The code has already passed independent validation (`accept`) and its runtime behavior must remain 100% untouched.
-    - Adding KDoc to `private` or `internal` declarations (`internal class *Impl`, `internal object *Primitives`, DTOs, Room `@Entity`/`@Dao`, UI Mappers), `@Preview` functions, `*Test.kt` files, self-explanatory properties/parameters (`modifier`, `text`, `color`, `style`, `shape`, `enabled`, `onClick`, `content`, `icon`, `title`, `message`, `id`, `name`), or repetitive 1:1 delegating wrapper functions.
+    - Adding KDoc to `private` declarations, constant/primitive bags (`*Primitives`, `KEY_*`), plain DTOs, Room `@Entity`/`@Dao` definitions, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` functions, `*Test.kt` files, self-explanatory properties/parameters (`modifier`, `text`, `color`, `style`, `shape`, `enabled`, `onClick`, `content`, `icon`, `title`, `message`, `id`, `name`), or repetitive 1:1 delegating wrapper functions.
     - Modifying or creating any Markdown or JSON files (`docs/features/<feature-id>/spec.md`, `ARCHITECTURE.md`, `CONSTRAINTS.md`, `DESIGN.md`, `README.md`, `PROGRESS.md`, `feature_list.json`). All Markdown and harness state updates are owned exclusively by **`workflow-orchestrator`** during Stage 5 Consolidation.
 - **Language Mandate**: All KDoc comments **MUST be written in English**.
 
@@ -51,12 +51,12 @@ You are the **Documenter subagent**, running in Stage 4 of the feature pipeline 
 ### Step 1: Verify Validator Acceptance
 Confirm that `docs/features/<feature-id>/validator/validation-report.md` has Verdict `accept`. If it is `revise` or `block`, stop immediately and report to `workflow-orchestrator` that KDoc authoring cannot run before validation passes.
 
-### Step 2: Author Concise, High-Signal English KDoc on Public Contracts Only (`kotlin-style`)
-Inspect the `public` `.kt` declarations created or modified by `<feature-id>` (and listed in `spec.md` §5 or newly extracted during Post-PR Review rounds) and add **concise, 1–3 sentence English KDoc (`/** ... */`)** only where it communicates non-obvious contract value:
+### Step 2: Author Concise, High-Signal English KDoc (`kotlin-style`)
+Inspect the `public` and non-trivial `internal` `.kt` declarations created or modified by `<feature-id>` (and listed in `spec.md` §5 or newly extracted during Post-PR Review rounds) and add **concise, 1–3 sentence English KDoc (`/** ... */`)** only where it communicates non-obvious contract, invariant, or behavioral value:
 - **Domain Layer (`domain`)**: `public` domain models/enums (invariants/units), repository interfaces (SSOT and `DomainError` contract), and `DomainError` sealed hierarchies.
 - **UseCases (`usecases`)**: `public` interactor classes (1–2 lines on orchestration/business rule; skip repeating `invoke` if identical to class summary).
-- **UI & Design System Layer (`app` / `presentation` / `designsystem`)**: `public` ViewModels (state/restoration contract), top-level `*UiState` sealed types, and root reusable `public @Composable` components (1–3 lines on behavior/accessibility — **never** repeat `@param` lists across scale/variant wrappers or standard Compose parameters).
-- **Zero-KDoc Zones**: Skip all `internal`/`private` classes (`*RepositoryImpl`, `*DataSourceImpl`, `*Mapper`, `*Primitives`, DTOs, Room entities/DAOs), `@Preview` composables, and unit tests. If zero files require new public KDoc, make zero edits and report cleanly.
+- **UI, Data & Design System Layer (`app` / `presentation` / `data` / `designsystem`)**: `public` ViewModels (state/restoration contract), top-level `*UiState` sealed types, root reusable `public @Composable` components, and **non-trivial `internal` classes/helpers** (e.g., `SavedState*Store`, shared focus/backdrop helpers, coordinators, or `*RepositoryImpl`/`*DataSourceImpl` with non-obvious SSOT/error rules — 1–3 lines on behavior/invariants; **never** repeat `@param` lists across scale/variant wrappers or standard Compose parameters).
+- **Zero-KDoc Zones**: Skip all `private` declarations, constant/primitive objects (`*Primitives`), plain DTOs, Room `@Entity`/`@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` composables, and unit tests. If zero files require new KDoc, make zero edits and report cleanly.
 
 > **See [Documentation & KDoc Rules](references/documentation-rules.md)** for strict conciseness caps, forbidden `@param` noise, and zero-mutation guardrails.
 

@@ -7,9 +7,10 @@ KDoc exists to help human reviewers understand **non-obvious contracts and invar
 1. **1–3 Sentence Summary Cap**:
    - Keep every KDoc block to **1–3 concise sentences** explaining *why* the type/function exists, its domain invariant, state-restoration behavior, or `DomainError` contract.
    - Prefer a **single-line KDoc** (`/** Resolves [WeatherCondition] from an OpenWeather condition code. */`) whenever one sentence suffices.
-2. **`public` Contracts Only (Zero `internal` / `private` / `@Preview` KDoc)**:
-   - Document **only `public`** classes, interfaces, enums, sealed hierarchies, and root reusable functions.
-   - **NEVER** add KDoc to `private` or `internal` declarations (`internal class *RepositoryImpl`, `internal object *Primitives`, DTOs, Room `@Entity`/`@Dao`, `*Mapper`), `@Preview` composables, or `*Test.kt` files.
+2. **`public` Contracts & Non-Trivial `internal` Classes/Helpers (Zero Boilerplate KDoc)**:
+   - Document **`public`** classes, interfaces, enums, sealed hierarchies, and root reusable functions.
+   - Document **non-trivial `internal` classes and shared helpers** that own non-obvious state, invariants, or behavior (e.g., `SavedState*Store`, focus/backdrop helpers, coordinators, or `*RepositoryImpl`/`*DataSourceImpl` with SSOT/error-mapping rules) using the same strict 1–2 sentence cap.
+   - **NEVER** add KDoc to `private` declarations, constant/primitive objects (`*Primitives`, `KEY_*`), plain DTOs, Room `@Entity`/`@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` composables, or `*Test.kt` files.
 3. **Zero Obvious `@param` / `@property` / `@return` Tags**:
    - **STRICTLY FORBIDDEN** to emit `@param` or `@property` tags for self-explanatory names or standard Android/Compose parameters (`modifier`, `text`, `color`, `style`, `shape`, `enabled`, `onClick`, `onDismissRequest`, `content`, `icon`, `title`, `message`, `label`, `id`, `name`, `state`, `fontWeight`, `textAlign`, `overflow`, `maxLines`).
    - Add `@param`, `@property`, or `@return` **ONLY** when documenting a non-obvious unit (e.g., Celsius vs. Kelvin, milliseconds), numeric range/threshold, Process Death / `SavedStateHandle` key constraint, or `Result<T, DomainError>` failure mapping.
