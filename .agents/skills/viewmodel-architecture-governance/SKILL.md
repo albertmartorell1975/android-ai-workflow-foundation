@@ -45,9 +45,9 @@ To ensure a clean separation of concerns and a passive UI, the **ViewModel MUST 
 
 To prevent redundant work or double side-effects, the ViewModel MUST ensure that its actions are idempotent.
 
-Choose the appropriate guard pattern:
-- **UDF State Guarding**: Check `if (state.value.isLoading) return`. The primary and preferred approach for standard UI interactions (Main Thread events).
-- **Mutex Guarding**: Reserved for complex concurrency. Use `withLock` for sequential queueing, `tryLock` + `finally` for thread-safe fast-entry, or `tryLock` without `unlock` for singleton engines.
+Choose the appropriate guard pattern (KISS — prefer the simplest Main-Thread-safe guard):
+- **UDF State or `Job` Guarding (Primary & Preferred for ViewModels)**: Since `viewModelScope` runs on `Dispatchers.Main.immediate`, guard UI actions synchronously with `if (_state.value.isLoading) return` or a tracked `Job?` (`if (loadJob?.isActive == true) return` to ignore duplicates, or `job?.cancel()` for latest-wins).
+- **Mutex Guarding (Rare — Reserved for Complex Concurrency)**: Use `Mutex` ONLY when concurrent calls can arrive from multiple background threads (e.g., system/service callbacks) or when you explicitly require FIFO sequential queuing (`withLock`) across suspension points. Do NOT add `Mutex` to ordinary Main-Thread UI actions simply because they call a `suspend` function.
 
 > **See [Concurrency Guarding Patterns](references/mutex-guarding.md)** for exact code implementations and when to use Mutex vs UDF.
 
