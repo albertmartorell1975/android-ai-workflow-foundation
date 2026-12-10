@@ -3,7 +3,7 @@ name: workflow-orchestrator
 description: Master multi-agent orchestrator for the Android AI Workflow Foundation. Coordinates feature development in Standalone Feature Mode, Backlog Queue Mode (feature_list.json), and GitHub PR delivery across four operational modes (plan, execute, publish, review-fix), managing hydrated git worktrees and delegating sequentially to workflow-planner (Planner), workflow-implementer, workflow-validator, and workflow-documenter.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 2.4.0
+  version: 2.5.0
   keywords:
     - orchestrator
     - multi-agent
@@ -55,7 +55,7 @@ Details, the 4 deterministic preconditions, and report schema: **[Operational Mo
 
 ## 4. Hard Governance Rules
 
-- **Role-Tuned Models**: `inherit` for Planner, Implementer, and Validator; `flash` for Documenter (Antigravity). See **[Subagent Providers](references/subagent-providers.md)**.
+- **Role-Tuned Models & Two-Block Strategy**: Run Block 1 (Planner) on a top-tier / high-thinking model to harden `spec.md` and assess `complexity`; keep `inherit` for Implementer and Validator (Block 2 autonomous loop, guided at the Planner checkpoint by `complexity`) and `flash` for Documenter (Antigravity). See **[Subagent Providers](references/subagent-providers.md)**.
 - **Bounded Repair Loop**: `MAX_REPAIR_ATTEMPTS = 2`, then the Human Decision Gate (`needs_human_review`).
 - **Human Checkpoints**: honor `require_review_after` (`planner` | `implementer` | `validator` | array). See **[Human Checkpoints](references/human-checkpoints.md)**.
 - **Hydration**: copy `local.properties` and uncommitted env files into every worktree; transfer APKs and pre-install on an active emulator before the Validator.
@@ -85,7 +85,7 @@ Details, the 4 deterministic preconditions, and report schema: **[Operational Mo
 ```
 
 ### Stage Rules
-1. **Planner (`workflow-planner`)**: Reuse `docs/features/<feature-id>/spec.md` if current; otherwise spawn `workflow-planner` (max 3 Necessary Questions, no executable code). If the Planner proposes splitting an oversized feature into sequential `depends_on` sub-slices during Phase 1, pause for user confirmation, update `feature_list.json` + `docs/features/<sub-id>/{ui/screens,ui/resources,validator}/` (retiring the empty superseded folder), and continue with the first ready sub-slice. Honor `require_review_after: "planner"` if set.
+1. **Planner (`workflow-planner`)**: Reuse `docs/features/<feature-id>/spec.md` if current; otherwise spawn `workflow-planner` (max 3 Necessary Questions, no executable code), which writes `complexity` (`low` | `medium` | `high`) to `feature_list.json` and `spec.md`. If the Planner proposes splitting an oversized feature into sequential `depends_on` sub-slices during Phase 1, pause for user confirmation, update `feature_list.json` + `docs/features/<sub-id>/{ui/screens,ui/resources,validator}/` (retiring the empty superseded folder), and continue with the first ready sub-slice. Honor `require_review_after: "planner"` if set, surfacing `complexity` and Execution Model Guidance before resuming Block 2.
 2. **Implementer (`workflow-implementer`)**: Create `.worktrees/impl-<feature-id>` from `feature/<feature-id>` and hydrate local Android env files (`local.properties`, `.env`, `keystore.properties`, `app/google-services.json`); spawn `workflow-implementer` until `status: passing`. Honor `require_review_after: "implementer"` if set.
 3. **Validator (`workflow-validator`)**: Create `.worktrees/val-<feature-id>`, hydrate env files, copy compiled APKs (`app/build/outputs/apk/`) from `.worktrees/impl-<feature-id>`, and — when `spec.md` declares `UI Involved: yes` — ensure a compatible `emulator-*` is running via `node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs` (`BypassSandbox: true`, ignoring physical USB devices) and pre-install the APK onto that emulator; spawn read-only `workflow-validator` and persist `docs/features/<feature-id>/validator/validation-report.md`. After Validator completes, run emulator hygiene cleanup (`always_finish_activities = 0`, `uimode night no`) and leave the emulator open for subsequent rounds or manual review. `revise` -> repair loop (`< MAX_REPAIR_ATTEMPTS` routes back to Stage 2; `>= MAX_REPAIR_ATTEMPTS` triggers `needs_human_review`); `block` -> stop and report; `accept` -> honor `require_review_after: "validator"` if set, then proceed to Stage 4.
 4. **Documenter (`workflow-documenter`)**: Spawn `workflow-documenter` in `.worktrees/doc-<feature-id>` to add concise (1–3 sentence) English KDoc on public project contracts and non-trivial `internal` classes/helpers (`.kt` files only; zero `private`/`*Primitives`/DTO/Room/1:1-mapper/`@Preview`/1:1-wrapper bloat; never modifies executable code or Markdown docs).

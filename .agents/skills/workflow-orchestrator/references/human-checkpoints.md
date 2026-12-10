@@ -19,6 +19,8 @@ Configured per feature in `feature_list.json` or requested ad-hoc in the prompt:
 
 When a checkpointed stage completes, pause, show the stage summary with clickable artifact links, and offer:
 
+- **Extra payload for `"planner"` checkpoint**: Always include the feature's code-verified **`complexity`** (`low` | `medium` | `high`, defaulting permissively to `medium` if omitted on a legacy spec) and **`Execution Model Guidance (Stages 2–6)`** from `spec.md` Section 1 so the developer can keep or switch the active chat model before resuming the autonomous `Implementer ⇄ Validator` loop (Block 2).
+
 1. **`[Approve & Proceed]`** — continue to the next stage.
 2. **`[Human Guidance / Hint]`** — re-run the stage or pass guidance to the next one.
 3. **`[Manual Worktree Edits]`** — the developer edits/tests in the active worktree, then signals resume.

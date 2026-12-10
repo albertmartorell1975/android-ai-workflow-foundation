@@ -28,6 +28,16 @@ Each subagent is configured with an optimal model tier matching its cognitive re
 | 🟢 **`workflow-validator`** | `inherit` | `opus` | `inherit` | Strict adversarial audit & security analysis |
 | 🔷 **`workflow-documenter`** | `flash` | `haiku` | `fast` | Fast English KDoc synthesis on project classes |
 
+### Two-Block Model Selection Guidance (Complexity-Driven)
+
+On providers that expose only abstract subagent tiers (e.g. Antigravity's `inherit` / `pro` / `flash` / `flash_lite`) and run Stages 2–6 as an autonomous loop without a human pause between Implementer and Validator, model selection operates across **two natural blocks** separated by the `"planner"` checkpoint:
+
+* **Block 1 — Planning (`workflow-planner`)**: Always run on a **top-tier / high-thinking model** to prevent downstream repair loops. During Stage 1, the Planner inspects the real codebase and persists `"complexity": "low" | "medium" | "high"` into `feature_list.json` and `spec.md` Section 1 (sole owner; if omitted/`null` on a reused legacy spec, treat permissively as `"medium"`).
+* **Block 2 — Autonomous Execution (`workflow-implementer` ⇄ `workflow-validator` → `workflow-documenter`)**: Keep `inherit` for both Implementer and Validator (`flash` for Documenter). At the `require_review_after: "planner"` checkpoint, the orchestrator displays `complexity` and **Execution Model Guidance** so the developer can decide whether to switch the active chat model before approving Block 2:
+  - **`low`** — Safe to switch to a fast/mid-tier chat model for Stages 2–6.
+  - **`medium`** — Safe to switch to a mid-tier chat model (or keep top-tier for extra margin).
+  - **`high`** — Keep a top-tier chat model throughout the entire `Implementer ⇄ Validator` loop.
+
 ---
 
 ## 3. Provider-Specific Subagent Invocation

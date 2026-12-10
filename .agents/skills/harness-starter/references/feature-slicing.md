@@ -38,7 +38,7 @@ If the Android app is not bootstrapped yet, record in `PROGRESS.md` that product
 
 - [ ] `AGENTS.md` answers: what the project is, how to start, how to verify, and how the multi-agent pipeline works — provider-agnostic and **≤ 120 lines / 6 KB (6,144 bytes)**.
 - [ ] `feature_list.json` is valid JSON.
-- [ ] Every feature has `id`, `area`, `title`, `user_visible_behavior`, `depends_on`, `status`, optional `require_review_after`, `verification`, `evidence`, `notes`.
+- [ ] Every feature has `id`, `area`, `title`, `user_visible_behavior`, `depends_on`, `status`, optional `require_review_after`, optional `complexity` (`null` until assessed by `workflow-planner`), `verification`, `evidence`, `notes`.
 - [ ] Every `depends_on` entry references an existing `id`, is not self-referencing, and creates no cycle.
 - [ ] `PROGRESS.md` names the standard startup and verification paths.
 - [ ] `.github/workflows/gate.yml` exists (or an existing CI workflow was preserved).

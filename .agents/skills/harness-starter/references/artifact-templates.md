@@ -221,6 +221,7 @@ Schema:
     "depends_on": [],
     "status": "not_started",
     "require_review_after": null,
+    "complexity": null,
     "spec_path": "docs/features/short-kebab-case-id/spec.md",
     "validation_path": "docs/features/short-kebab-case-id/validator/validation-report.md",
     "verification": [
@@ -249,6 +250,12 @@ Status values:
 - `"validator"`: Pause after `workflow-validator` returns `accept`, before `workflow-documenter` and final git consolidation. The developer reviews the code diff and `validation-report.md`.
 - `["planner", "validator"]` (Array): Pause at multiple stages for critical features (e.g. payment flows, core architecture shifts).
 - *Permissive Evaluation*: Any unrecognized string, unknown value, or invalid stage name is treated permissively as `null` (autonomous flow continues without blocking).
+
+`complexity` values (Optional — Solely Owned by `workflow-planner`):
+
+- `null` (default at harness creation): Pending technical refinement. `@harness-starter` MUST NOT guess complexity before inspecting implementation code.
+- `"low"` | `"medium"` | `"high"`: Assigned exclusively by `workflow-planner` during Stage 1 after inspecting the codebase, guiding model selection for the autonomous execution loop (Stages 2–6).
+- *Permissive Evaluation*: If omitted, `null`, or unrecognized during execution (e.g. legacy specs), `@workflow-orchestrator` treats it permissively as `"medium"` without blocking.
 
 ## `.gitattributes` (PR Diff Noise Collapse)
 

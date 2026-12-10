@@ -61,6 +61,7 @@ Header: mode, repository, base branch, base SHA, push permission (granted/denied
 
 Per feature, report:
 - `feature`: feature id.
+- `complexity`: `low` | `medium` | `high` | `unset (pending planner)` (permissive fallback `medium` if executing a legacy spec without it).
 - `session`: provider session command (e.g., `gemini`, `claude`, `opencode run --dir <worktree>`) or `none` in plan mode.
 - `branch`: `feature/<id> @ <base_sha>`.
 - `status`: `blocked`, `planned`, `in_progress`, `passing`, `accepted`, `published`, `refused`.

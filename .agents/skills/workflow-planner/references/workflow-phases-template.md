@@ -53,6 +53,17 @@ Explicitly specify which durable documents require updates after validation pass
 Create an ordered step-by-step checklist following the project's Clean Architecture layers (adapting module names to either `Layer-Based` or `Feature-First` topology per `module-architecture-governance`):
 `Database / Models → Domain (:domain or :<feature>:domain) → Data (:data or :<feature>:data) → UseCase (:usecases or :<feature>:usecases) → UI / Presentation (:app or :<feature>:presentation + :app wiring) → UI Design Assets → Pragmatic High-Value Testing (0-6 tests total) → Compiler Self-Verification`
 
+### 2.8 Execution Complexity Assessment (Sole Owner)
+After inspecting the real codebase and completing the layer breakdown, determine the feature's execution complexity for the downstream autonomous loop (`Implementer ⇄ Validator`, Stages 2–6) using this objective rubric:
+* **`low`**: Isolated change in a single layer/module (e.g. retiring dead screens/routes/strings, localized UseCase or mapper adjustment, static config), zero new reactive state/concurrency/schema migrations, minimal regression risk.
+  - *Execution Model Guidance*: Safe to switch the active chat model to a fast/mid-tier model before approving Stages 2–6.
+* **`medium`**: Bounded feature slice (e.g. single screen/flow or contained refactor) following established repository patterns (DI, passive ViewModel, Compose hoisting, `SavedStateHandle`), moderate verification scope.
+  - *Execution Model Guidance*: Safe to switch to a mid-tier model before approving Stages 2–6 (or keep top-tier for extra margin).
+* **`high`**: Cross-layer contract or schema changes (Room migrations, core domain/error hierarchy), complex state/concurrency/ViewModel unification, multi-theme/adaptive/deep-link runtime complexity, or novel architectural patterns with high regression risk.
+  - *Execution Model Guidance*: Keep a top-tier model throughout the autonomous Stages 2–6 execution loop.
+
+Persist `"complexity": "low" | "medium" | "high"` into the feature's entry in `feature_list.json` (in both Backlog Mode and Standalone Mode) before finishing Phase 3.
+
 ---
 
 ## PHASE 3: OUTPUT FORMAT & STRUCTURE (`docs/features/<feature-id>/spec.md`)
@@ -76,6 +87,8 @@ The file MUST follow this unified Markdown structure:
 * **`area`:** `<area>`
 * **`depends_on`:** `[...]`
 * **`status`:** `not_started`
+* **`complexity`:** `low` | `medium` | `high` — [1-line rationale grounded in inspected code]
+* **Execution Model Guidance (Stages 2–6):** [Concrete recommendation for the autonomous `Implementer ⇄ Validator` loop based on `complexity`]
 * **`module_topology`:** `Layer-Based (:domain, :usecases, :data, :app)` | `Feature-First (:<feature>:domain, :<feature>:usecases, :<feature>:data, :<feature>:presentation + :core:* + :app)`
 * **Objective:** Brief analysis of what is being built.
 * **Identified Ambiguities / Assumptions:** Key technical decisions that were clarified or explicitly accepted.
