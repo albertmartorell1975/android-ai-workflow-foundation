@@ -119,7 +119,7 @@ Immediately after `workflow-validator` returns:
 ## 4. Step D: Consolidation & Worktree Cleanup (Orchestrator)
 Once `workflow-validator` returns `ACCEPT` (or explicit `Human Override` is recorded):
 1. **Pre-Consolidation `VALIDATED_SHA` Parity & Protected-Path Diff Guard (MANDATORY BEFORE MERGE)**:
-   - Unless an explicit `Human Override` was recorded, verify `.worktrees/impl-<feature-id>` is still clean and `git -C .worktrees/impl-<feature-id> rev-parse HEAD == VALIDATED_SHA`. If the worktree or `HEAD` changed (e.g. via `[Manual Worktree Edits]` at a `"validator"` checkpoint), **do NOT consolidate** — re-run `workflow-validator` on the updated `HEAD` first.
+   - Verify `.worktrees/impl-<feature-id>` is still clean and `git -C .worktrees/impl-<feature-id> rev-parse HEAD == EXPECTED_SHA` (`VALIDATED_SHA` for normal `ACCEPT`, or `OVERRIDE_SHA` when an explicit `Human Override` was recorded). If the worktree or `HEAD` changed unexpectedly (e.g. via `[Manual Worktree Edits]` at a `"validator"` checkpoint), **do NOT consolidate** — re-run `workflow-validator` on the updated `HEAD` first.
    - Before merging `wt/impl-<feature-id>` or removing the worktree, inspect every path modified by the subagent branch:
    ```bash
    git diff --name-only feature/<feature-id>..wt/impl-<feature-id>
@@ -147,8 +147,11 @@ Once `workflow-validator` returns `ACCEPT` (or explicit `Human Override` is reco
    }
    PUBLISHED_CODE_SHA=$(git rev-parse --short HEAD)
    ```
-   - **If parity fails without `Human Override`**: **HALT immediately** — do NOT mark `status: "accepted"` or update `last_verified_sha`; re-run `workflow-validator` on the consolidated code before continuing.
-   - **If parity passes**: mark `[x]` completed items in `spec.md`, record `PUBLISHED_CODE_SHA` (alongside origin `VALIDATED_SHA`, or `OVERRIDE_SHA` + unvalidated delta disclosure on `Human Override`) in `validation-report.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `feature_list.json` (`status: "accepted"`, `last_verified_sha: "<PUBLISHED_CODE_SHA>"` — or `null` when `Human Override` introduced unvalidated code), update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and commit the docs/harness layer atomically.
+   - **If parity fails**: **HALT immediately** — do NOT mark `status: "accepted"` / `"accepted_override"` or update `last_verified_sha`; resolve the divergence (re-running `workflow-validator` for `ACCEPT`, or re-verifying against `OVERRIDE_SHA` for `Human Override`) before continuing.
+   - **If parity passes**: mark `[x]` completed items in `spec.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `validation-report.md` and `feature_list.json` cleanly without conflating override with validation:
+     - **Normal `ACCEPT`**: record `PUBLISHED_CODE_SHA` alongside origin `VALIDATED_SHA` in `validation-report.md`, and set `feature_list.json` to `status: "accepted"` and `last_verified_sha: "<PUBLISHED_CODE_SHA>"`.
+     - **Explicit `Human Override`**: record `PUBLISHED_CODE_SHA`, `OVERRIDE_SHA`, human authorization, and unvalidated-delta disclosure in `validation-report.md` (never presenting the override as a Validator `ACCEPT`), and set `feature_list.json` to `status: "accepted_override"` and `last_verified_sha: null`.
+     Update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and commit the docs/harness layer atomically.
 4. If build files (`libs.versions.toml`, `*.gradle.kts`) were modified, run `./gradlew prepareKotlinBuildScriptModel --build-cache`.
 5. Delete the temporary branch: `git branch -D wt/impl-<feature-id>`.
 

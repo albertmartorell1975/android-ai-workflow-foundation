@@ -243,6 +243,8 @@ Status values:
 - `in_progress`: Currently being implemented or repaired (set by `workflow-orchestrator` before spawning `workflow-implementer`).
 - `passing`: `workflow-implementer` passed `static-audit.mjs` + `@compiler` self-verification; ready for `workflow-validator` (set by `workflow-orchestrator`).
 - `accepted`: `workflow-validator` returned `accept` and `workflow-orchestrator` persisted `validation-report.md` + `last_verified_sha` and consolidated atomic commits.
+- `accepted_override`: `workflow-validator` did not return `accept` (e.g. `needs_human_review` after `MAX_REPAIR_ATTEMPTS`), and the developer explicitly authorized a `Human Override` recorded in `validation-report.md` (with `OVERRIDE_SHA` and unvalidated-delta disclosure); `last_verified_sha` MUST be `null`. Qualifies for PR publication and `depends_on` once merged, without claiming Validator `ACCEPT`.
+- `needs_human_review`: Repair loop reached `MAX_REPAIR_ATTEMPTS` without `accept`; awaiting explicit human decision (Override, Human Hint, Re-plan, or Cancel).
 - `blocked`: Implementation or validation cannot proceed due to an explicit blocker recorded in `notes` and `PROGRESS.md`.
 
 `require_review_after` values (Optional Human-in-the-Loop Checkpoints):

@@ -24,7 +24,7 @@ Sizing guidance:
 
 State rules:
 - At most one feature `in_progress` initially (prefer all `not_started` unless work is already active).
-- `depends_on` expresses execution prerequisites. `@workflow-orchestrator` only schedules a feature when every dependency is `accepted`, has no pending PR review feedback, and is merged into `develop`.
+- `depends_on` expresses execution prerequisites. `@workflow-orchestrator` only schedules a feature when every dependency is `accepted` (or `accepted_override`), has no pending PR review feedback, and is merged into `develop`.
 
 ---
 

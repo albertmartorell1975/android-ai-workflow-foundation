@@ -32,7 +32,7 @@ When a checkpointed stage completes, pause, show the stage summary with clickabl
 
 The Implementer ⇄ Validator repair loop is bounded by `MAX_REPAIR_ATTEMPTS = 2`. If still unresolved, stop autonomous looping, preserve `.worktrees/impl-<feature-id>`, set status to `needs_human_review`, and offer:
 
-1. **Override** — commit manual edits as `OVERRIDE_SHA`, record an explicit `Human Override` entry in `validation-report.md` distinguishing `OVERRIDE_SHA`, human authorization, and unvalidated manual edits from prior `VALIDATED_SHA` evidence (never attributing old verification evidence to unvalidated changes), and proceed to Stage 4 Consolidation (verifying parity against `OVERRIDE_SHA`).
+1. **Override** — commit any manual edits as `OVERRIDE_SHA`, record an explicit `Human Override` entry in `validation-report.md` distinguishing `OVERRIDE_SHA`, human authorization, and unvalidated delta from prior `VALIDATED_SHA` evidence (never attributing old verification evidence or a Validator `ACCEPT` to an override), and proceed to Stage 4 Consolidation (verifying parity against `OVERRIDE_SHA` and recording `status: "accepted_override"` with `last_verified_sha: null` in `feature_list.json`).
 2. **Human Hint** — reset `repair_attempts = 1` and re-run the Implementer with the hint.
 3. **Re-plan** — discard the implementer worktree and return to Stage 1 (`workflow-planner`).
 4. **Cancel** — discard the implementer worktree and keep `needs_human_review`.

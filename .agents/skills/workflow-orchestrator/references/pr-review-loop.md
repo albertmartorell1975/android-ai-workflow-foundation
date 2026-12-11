@@ -59,7 +59,7 @@ Run before any Mode A or Mode B work:
 
 A dependency (direct or transitive) is satisfied only when **all three** hold:
 
-1. `status === "accepted"` in `feature_list.json`.
+1. `status === "accepted"` or `status === "accepted_override"` in `feature_list.json`.
 2. `pending_pr_review == false`.
 3. Its PR is **merged into `develop`**.
 
