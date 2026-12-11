@@ -24,11 +24,10 @@ The operational backbone responsible for project discovery, harness state, `git 
 * **workflow-initializer**: Project bootstrapping, stack diagnosis, GitHub CLI tooling inspection, safety hooks, context exclusions, and provider-specific subagent setup (`.claude/agents/`, `.cursor/agents/`, Antigravity).
 * **build-brief**: Guided product discovery for new apps, MVPs, or significant modules (`CONTEXT.md`, `docs/build-brief.md`, `docs/domain-model.md`, `DESIGN.md`).
 * **harness-starter**: Derives and maintains the project startup harness (`AGENTS.md`, `PROGRESS.md`, `CONSTRAINTS.md`, `feature_list.json`, `.gitattributes`, and least-privilege `.github/workflows/gate.yml` with Gradle `verify` + parallel pinned Gitleaks CLI `secrets-scan`), slices work into atomic human-reviewable PR units (`depends_on`), and creates unified feature folders (`docs/features/<feature-id>/`).
-* **workflow-orchestrator** (🟣): Master multi-agent orchestrator supporting **Standalone Feature Mode**, **Backlog Queue Mode (`feature_list.json`)**, and **GitHub Delivery across 4 operational modes (`plan`, `execute`, `publish`, `review-fix`)**, coordinating isolated hydrated `git worktree` subagents, compatible emulator auto-start (`scripts/ensure-emulator.mjs`), trust-filtered GitHub PR review extraction (`scripts/fetch-pr-review.mjs` with `<untrusted_pr_comment>` delimiters), strict `depends_on` PR-clean gating, bounded repair loops (`MAX_REPAIR_ATTEMPTS = 2`) with a Human Decision Gate (`needs_human_review`), Stage 5 protected-path consolidation diff guard, root workspace build model synchronization, atomic `@git-governance` commits, structured PR publication (staying on `feature/<id>` until merge), and post-merge `<base_branch>` sync.
+* **workflow-orchestrator** (🟣): Master multi-agent orchestrator supporting **Standalone Feature Mode**, **Backlog Queue Mode (`feature_list.json`)**, and **GitHub Delivery across 4 operational modes (`plan`, `execute`, `publish`, `review-fix`)**, coordinating a single hydrated `git worktree` per feature (`.worktrees/impl-<id>`), Fast Path validation for `complexity: low` and bounded `review-fix` rounds, compatible emulator auto-start (`scripts/ensure-emulator.mjs`), trust-filtered GitHub PR review extraction (`scripts/fetch-pr-review.mjs` with `<untrusted_pr_comment>` delimiters), strict `depends_on` PR-clean gating, bounded repair loops (`MAX_REPAIR_ATTEMPTS = 2`) with a Human Decision Gate (`needs_human_review`), Stage 4 protected-path consolidation diff guard, exclusive ownership of `PROGRESS.md` & `feature_list.json`, atomic `@git-governance` commits, structured PR publication (staying on `feature/<id>` until merge), and post-merge `<base_branch>` sync.
 * **workflow-planner** (🔵): Feature Planner and Specification Architect subagent that diagnoses semantic PR reviewability via `Expected File Changes` (splitting multi-concern slices into sequential `depends_on` entries in `feature_list.json` while excluding visual/snapshot/schema assets) and produces the unified feature contract at `docs/features/<feature-id>/spec.md`.
-* **workflow-implementer** (🟡): Implementer subagent executing in an isolated `git worktree` to build Clean Architecture layers + tests and run `@compiler` verification.
-* **workflow-validator** (🟢/🔴): Independent Validator subagent executing in an isolated `git worktree` across 4 validation levels (including zero-piggybacking scope discipline, scoped uncached `@compiler` + Lint XML verification, 18 Architecture/SOLID & Process Death triggers, feature-scoped visual checks, and deterministic `scripts/run-probe.mjs` Activity recreation + LMK `am kill` runtime probes across every stateful screen/state touched by the feature) and producing `docs/features/<feature-id>/validator/validation-report.md` with an `Implementation Repair Brief`.
-* **workflow-documenter** (🔷): Documenter subagent executing in an isolated `git worktree` after validation acceptance to author concise (1–3 sentence), high-signal English KDoc strictly on public project contracts without diff-padding boilerplate.
+* **workflow-implementer** (🟡): Implementer subagent executing in an isolated `git worktree` (`.worktrees/impl-<id>`) to build Clean Architecture layers, concise English KDoc on public contracts, pure JVM tests, and `static-audit.mjs` + `@compiler` verification.
+* **workflow-validator** (🟢/🔴): Independent read-only Validator subagent auditing inside the shared feature worktree (`.worktrees/impl-<id>`) across 4 validation levels (Spec & Anti-Slop proportionality, Security & Scope discipline, `static-audit.mjs` + scoped `@compiler`/Lint XML + Architecture/SOLID + Compose Performance & Memory Leak lenses, and deterministic `scripts/run-probe.mjs` Activity recreation + LMK `am kill` runtime probes) with strict severity separation, reviewer scope convergence, and SHA-tied verification tables.
 * **compiler**: Centralized project verification, compilation, Lint, and deployment engine.
 * **git-governance**: Enforces Git Flow conventions, branching rules, atomic layer-specific Conventional Commits, idempotent GitHub PR publication, and parallel wave rebase reconciliation.
 * **foundation-evolve**: Synchronizes useful skills and improvements from working projects back to the Foundation.
@@ -36,11 +35,11 @@ The operational backbone responsible for project discovery, harness state, `git 
 ### 1.2 Shared Engineering Guardrails
 Technical standards shared by the active Foundation environment across all subagents.
 
-* **agent-safety-hooks**: Automated, fail-closed safety and context-size guards installed automatically during project setup (`block-rm-rf.js` blocking destructive commands and shell secret-read/exfiltration while preserving safe hydration; `protect-harness-files.js` blocking subagent worktree mutations to protected governance/hook/CI files; and `check-agents-size.js` enforcing the 120-line / 6 KB `AGENTS.md` limit) tailored to your active AI provider (Gemini, Cursor, or Claude Code).
+* **agent-safety-hooks**: Automated, fail-closed safety and context-size guards installed automatically during project setup (`block-rm-rf.js` blocking destructive commands and shell secret-read/exfiltration while preserving safe hydration; `protect-harness-files.js` blocking subagent worktree mutations to protected governance/hook/CI files; `check-agents-size.js` enforcing the 120-line / 6 KB `AGENTS.md` budget; and `check-progress-size.js` enforcing the 80-line / 4 KB `PROGRESS.md` compact live-board budget) tailored to your active AI provider (Gemini, Cursor, or Claude Code).
 * **ai-context-exclusion**: Provider-agnostic AI context exclusion governance across Gemini (`.aiexclude`), Cursor (`.cursorignore`), and Claude Code (`.claude/settings.json`), recursively excluding secrets (`local.properties`, `.env`/`.env.*`, `keystore.properties`, keystores, `service-account*.json`) and build/IDE artifacts without blinding `.worktrees/` or `.env.example`.
 * **dependency-manager**: Governance for `libs.versions.toml` and dependency compatibility.
 * **design-system-governance**: Design System standards covering Material 3, accessibility, RTL, adaptive UI, and reusability.
-* **kotlin-style**: Kotlin coding conventions, English KDoc standards, function ownership, and branch exhaustiveness.
+* **kotlin-style**: Kotlin coding conventions, concise English KDoc standards, function ownership, and branch exhaustiveness.
 * **module-architecture-governance**: Automation and standards for multi-module creation, Java/Kotlin alignment, and Clean Architecture enforcement (Layer-Based and Feature-First).
 * **repository-pattern-governance**: Data layer, repository pattern, SSOT, and typed domain error governance (`DomainError`).
 * **testing-setup**: Pragmatic high-value testing strategy, anti-overengineering rules, and strict test budgets.
@@ -60,16 +59,12 @@ Active technical knowledge for Android, Kotlin, Compose, and platform-specific e
 * **edge-to-edge**: Modern system bar and IME inset handling.
 * **kotlin-coroutines-structured-concurrency**: Structured coroutine design and lifecycle safety.
 * **kotlin-flow-state-event-modeling**: State, event, and Flow modelling patterns.
-* **navigation-3**: Jetpack Navigation 3 patterns and integration.
 
-### 1.4 Stack Essentials (DI, Persistence & Cloud)
+### 1.4 Stack Essentials (DI & Persistence)
 * **hilt**: Dependency Injection boundaries and optimizations.
-* **room-schema-governance**: Room database integrity and schema evolution.
-* **firebase-basics**: Firebase CLI setup, emulators, and project configuration.
-* **firebase-auth-basics**: Firebase Authentication integration patterns.
-* **firebase-remote-config-basics**: Firebase Remote Config and parameter governance.
+* **room-schema-governance**: Room database integrity, non-destructive migrations, and unapplied-PR migration discipline.
 
-The complete active set is defined by the 37 skills physically installed under `.agents/skills/`.
+The complete active set is defined by the 32 skills physically installed under `.agents/skills/`.
 
 > External origin does not imply optional status. A skill created by an external expert can still be an active Foundation skill when it is installed under `.agents/skills/`.
 
@@ -84,10 +79,15 @@ They are activated when a project requires a specific library, tool, or capabili
 * **to-plan**: Repository-aware implementation planning around external issues or specifications.
 * **using-chrisbanes-skills**: Intelligent router to identify precise expert patterns for Kotlin and Compose based on Chris Banes' best practices.
 
-### 2.2 Technology & Library Plugins
+### 2.2 Technology, Cloud & Library Plugins
+* **navigation-3**: Jetpack Navigation 3 patterns, scenes, deep links, and multi-backstack integration.
+* **firebase-basics**: Firebase CLI setup, project configuration, and app config downloads.
+* **firebase-auth-basics**: Firebase Authentication integration patterns.
+* **firebase-remote-config-basics**: Firebase Remote Config templates, feature flags, and parameter governance.
 * **camerax**: Camera and Media3 integration patterns.
 * **wear-compose-m3**: Material 3 patterns for Wear OS.
 * **verified-email**: Email verification using Android Credential Manager.
+* **appfunctions**: Android AppFunctions integration patterns.
 * **agp-9-upgrade**: Android Gradle Plugin 9 migration guidance.
 * **play-billing-library-version-upgrade**: Google Play Billing migration.
 * **play-policy-insights**: Google Play Policy audit and compliance.

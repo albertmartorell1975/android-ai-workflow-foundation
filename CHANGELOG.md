@@ -1,0 +1,86 @@
+# Changelog
+
+All notable changes to the **Android AI Workflow Foundation** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [3.0.0] - 2026-12-11
+
+Major structural release focused on **unhobbling the agent harness**, **minimizing accepted code complexity (Anti-Slop)**, and **high-impact Android auditing** across multi-model and multi-provider environments (Antigravity / Gemini, Claude Code, Cursor).
+
+### Breaking & Structural Changes
+* **Retired `workflow-documenter` (4 subagents → 3; 7 stages → 6):** Removed `.agents/skills/workflow-documenter/` and its separate Stage 4 worktree. Concise (1–3 sentence) plain-English KDoc is now authored inline by `workflow-implementer` on new/modified `public` contracts and non-trivial `internal` helpers, and verified for accuracy and anti-bloat by `workflow-validator`.
+* **Single Hydrated Feature Worktree (`.worktrees/impl-<feature-id>`):** Eliminated separate `val-*` and `doc-*` worktrees and APK copying. `workflow-validator` now audits strictly read-only inside `.worktrees/impl-<feature-id>` (reusing compiled APKs and warm Gradle cache), guarded by a deterministic pre/post-Validator `git status --porcelain` + `HEAD SHA` integrity check. Removed duplicate `isolation: worktree` frontmatter from Claude Code subagent templates so all three providers share the Orchestrator-hydrated worktree.
+* **Compact Harness State & Exclusive Ownership:**
+  * Removed the verbose `"evidence"` array from `feature_list.json` (detailed verification evidence lives in `validation_path`; added lightweight optional `"pr"` and `"last_verified_sha"` fields).
+  * Redesigned `PROGRESS.md` from an unbounded append-only session diary into a compact live status board (`Current State`, `Active Handoff`, and a rolling FIFO `Recent Milestones` table of the last 5 milestones, capped at **80 lines / 4 KB**).
+  * Assigned exclusive ownership of `PROGRESS.md` and `feature_list.json` to `workflow-orchestrator` (and `workflow-planner` in Stage 1) — `workflow-implementer` never edits harness state files inside its worktree, eliminating Parallel Wave merge conflicts.
+* **Leaner Active Core (32 Active Skills / 29 Optional Catalog Plugins):** Moved `navigation-3`, `firebase-basics`, `firebase-auth-basics`, and `firebase-remote-config-basics` from `.agents/skills/` to `.agents/catalog/` so projects install them on demand during `workflow-initializer` Phase 2 without bloating default subagent frontmatters.
+
+### Added
+* **Deterministic Zero-Token Static Audit (`static-audit.mjs`):** Added [`.agents/skills/workflow-validator/scripts/static-audit.mjs`](.agents/skills/workflow-validator/scripts/static-audit.mjs) to replace manual bash grep sweeps for both `workflow-implementer` and `workflow-validator`:
+  * Diff-scoped blocking checks (`exit 1`) on added/modified lines only (domain purity, ViewModel invariants, new `@Suppress*`, redundant `Dispatchers.IO`, `MockK`/Robolectric unit tests, `System.getenv`/`fallbackToDestructiveMigration`, KDoc on `@Preview`/`*Test.kt`).
+  * Full-file `@Test` budget check (`<= 3`/class, `<= 6` added/feature) triggered whenever a test file adds a new `@Test`.
+  * Hunk-filtered Android Lint XML inspection (blocks only on newly added files or modified diff hunks).
+  * Context-sensitive `[WARNINGS]` and non-blocking `[PRE-EXISTING INFO]` for untouched legacy debt.
+* **Dedicated `PROGRESS.md` Size Guard Hook (`check-progress-size.js` / `.ps1`):** Fail-closed pre-commit hook enforcing the 80-line / 4 KB compact live-board cap across Claude Code, Cursor, and Antigravity (resolving `git -C <dir>` and payload `cwd`).
+* **Anti-Slop, Compose Performance & Memory Leak Validator Lenses:**
+  * Added explicit Anti-Slop & Proportionality auditing (including a dedicated `Code & Abstractions To Remove` section in `validation-report.md`).
+  * Added conditional high-impact Android lenses for **Compose UI & Performance** (un-memoized heavy composition work, unstable `LazyColumn`/`LazyRow` keys, un-deferred scroll/animation state reads) and **Memory Leaks & Lifecycle** (`Context`/`Activity` retention, `callbackFlow` missing `awaitClose`, missing `DisposableEffect`, `GlobalScope`).
+* **Fast Path Validation:** Activated automatically for `complexity: low` slices (no UI/navigation/state/migration changes) and bounded non-UI/non-state `review-fix` deltas — running delta-scoped `static-audit.mjs` + affected unit tests while carrying forward prior verified Level 4 / Roborazzi evidence.
+* **Review Convergence & SHA-Tied Verification Table:** Enforced real severity separation (style nitpicks and out-of-scope improvements never trigger `REVISE`), reviewer scope restraint, and a compact `Verification & Edge-Case Audit (SHA <short-sha>)` table classifying `Executed`, `Inspected`, `Inferred`, and `Pending` checks.
+* **Unapplied-PR Migration Discipline (`room-schema-governance`):** Distinguished deployed/merged migrations (strictly immutable) from unapplied migrations inside open PRs (fix in place rather than stacking extra migration steps or copy-paste patches).
+* **Expanded Automated Test Suite (`npm test`):** Added [`tests/v3-hooks-and-static-audit.test.mjs`](tests/v3-hooks-and-static-audit.test.mjs) covering `check-progress-size`, `check-agents-size`, `static-audit.mjs`, manifest/catalog consistency, and template size budgets (30/30 tests passing).
+
+### Changed
+* **Upgraded `check-agents-size` & `protect-harness-files` Hooks:** Upgraded `check-agents-size` (JS & PowerShell) to resolve `git -C` + payload `cwd` and fail closed on malformed JSON; widened `protect-harness-files` worktree matching to `.worktrees/{impl,val,doc,wt}-*`.
+* **Engineering Discipline in `AGENTS_TEMPLATE.md`:** Added compact guardrails for *Minimize accepted complexity*, *Review convergence*, and *Compact handoffs & honest evidence* while staying strictly under the 120-line / 6 KB budget.
+
+### Migrating Existing Projects (`v2.x` → `v3.0.0`)
+1. **Update skills:** Run `npx skills update` (or `npx skills add albertmartorell1975/android-ai-workflow-foundation -y`) in your Android project root. If your project uses Firebase or Navigation 3, keep or install those plugins from `.agents/catalog/`.
+2. **Retire `workflow-documenter`:** Delete the materialized `workflow-documenter.md` under `.agents/agents/`, `.claude/agents/`, or `.cursor/agents/`, and refresh the remaining 3 subagent definitions from `workflow-initializer/references/subagents/` (removing `isolation: worktree` on Claude Code).
+3. **Compact `PROGRESS.md` & `feature_list.json` first:** Before enabling `check-progress-size.js`, archive old session logs out of `PROGRESS.md` into the compact live-board layout (≤ 80 lines / 4 KB), and drop old `"evidence"` arrays from `feature_list.json`.
+4. **Refresh safety hooks:** Re-materialize the 4 hooks (`block-rm-rf.js`, `protect-harness-files.js`, `check-agents-size.js`, `check-progress-size.js`) and hook config via `@agent-safety-hooks`.
+5. **Sync `AGENTS.md`:** Remove the `workflow-documenter` badge line and add the compact v3.0 Engineering Discipline guardrails + `static-audit.mjs` gate reference (keeping `AGENTS.md` ≤ 120 lines / 6 KB).
+
+---
+
+## [2.x Highlights] - 2026-10-28 to 2026-12-10
+
+Major capabilities added iteratively on top of `v2.0.0` before the `v3.0.0` structural release:
+
+### Added
+* **Planner-Owned Complexity & Two-Block Model Strategy (`2026-12-10`):** Added code-grounded `complexity` (`low` | `medium` | `high`) persisted in `feature_list.json` and `spec.md`, paired with `Execution Model Guidance` at the Planner human checkpoint (`require_review_after: "planner"`).
+* **Defense-in-Depth Harness Security & Automated Tests (`2026-12-02`):**
+  * Added `protect-harness-files.js` (and `.ps1`) blocking subagent worktree edits to `.agents/`, `.claude/`, `.cursor/`, `.github/workflows/`, `AGENTS.md`, and `CONSTRAINTS.md`.
+  * Hardened `block-rm-rf.js` against shell secret reads/exfiltration (`local.properties`, `.env*`, keystores, `service-account*.json`) while preserving local worktree hydration.
+  * Added trust-boundary filtering (`OWNER`/`MEMBER`/`COLLABORATOR`, bot exclusion, `<untrusted_pr_comment>` delimiters) to `fetch-pr-review.mjs`.
+  * Added least-privilege `permissions: contents: read` and parallel pinned Gitleaks CLI `secrets-scan` job to `.github/workflows/gate.yml`.
+  * Added [`docs/security.md`](docs/security.md) and zero-dependency `npm test` (`tests/harness-security.test.mjs`).
+* **Opt-In Scoped PITest Mutation Testing (`2026-12-01`):** Added scoped PITest mutation testing protocol (`workflow-validator/references/mutation-testing.md` & `testing-setup`) for pure Kotlin/JVM modules (`:domain`, `:usecases`, `:data`) without rigid numeric score thresholds.
+* **Compatible Emulator Auto-Start & Deterministic Probe Runner (`2026-11-30`):** Added `ensure-emulator.mjs` (auto-starting compatible phone AVDs while ignoring physical USB devices) and `run-probe.mjs` (single-command Activity recreation & LMK process-death probes), plus post-PR branch policy staying on `feature/<id>` in sequential mode.
+* **Semantic PR Sub-Slicing & `.gitattributes` Diff Collapse (`2026-11-26` – `2026-11-27`):** Added semantic PR reviewability pre-diagnosis in `workflow-planner` and `harness-starter` (excluding `.webp`, Roborazzi `snapshots/*.png`, and Room `schemas/*.json` from scope breadth) plus `.gitattributes` (`linguist-generated=true`) to collapse generated artifacts in GitHub PR diffs.
+* **Single-Activity Process Death & State Restoration (`2026-11-25` – `2026-12-03`):** Added Trigger #18 (`SavedStateHandle`, `rememberSaveable`, Room SSOT, OWASP MASVS-STORAGE no-secrets-in-Bundle, pure JVM `SavedStateHandle(mapOf(...))` cold-restoration tests, and Level 4 Probes 4A `always_finish_activities` + 4B LMK `am kill` with `PID_AFTER != PID_BEFORE`), plus KISS UDF/Job guards over `Mutex` in `viewmodel-architecture-governance`.
+* **Room Schema Governance v2.0.0 & Repository Exhaustive Contracts (`2026-11-24`):** Added Room `exportSchema = true` tracked JSON snapshots, non-destructive migration patterns, exhaustive `when` on `Result<T, DomainError>`, and main-safe Room/Retrofit dispatcher rules.
+* **Flavor-Aware CI Gate & `AGENTS.md` Path Check (`2026-11-17` – `2026-11-20`):** Added `productFlavors` verification adaptation in `harness-starter` and automated `AGENTS.md` referenced-path validation inside `.github/workflows/gate.yml`.
+* **Multi-Round Post-PR Review Loop (`review-fix`) & APK Hydration (`2026-11-09`):** Added automated GitHub PR review extraction, multi-round `pr-review.md` (`Round #1..#N`), transitive `depends_on` PR-merged gating, cancelled-PR rollback, and `secrets-gradle-plugin` BuildConfig governance.
+* **Pragmatic Pure-JVM Testing & Closed Test Budget (`2026-10-28` – `2026-11-17`):** Eliminated Robolectric UI test bloat in favor of pure JVM unit tests + Manual Fakes (`0–6 @Test` closed test plan, `<= 3`/class, 3-filter trivial-test audit, and Per-Test Value & Falsifiability table).
+* **Design System `12.sp` Floor, Automated PR Delivery & Initializer Hardening (`2026-10-20` – `2026-10-26`):** Added `>= 12.sp` minimum typography rule in `design-system-governance`, modularized `compose-navigation-architecture`, added `check-agents-size.js`, `workflow-initializer` hard stopping gate + proactive `gh` CLI detection, pre-flight `develop` sync & merged-branch pruning, root `prepareKotlinBuildScriptModel` sync, and automated clean push + PR creation on accepted features.
+
+---
+
+## [2.0.0] - 2026-10-19
+
+### Added
+* **Unified Multi-Agent Workflow Engine:** Introduced `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `workflow-documenter`, `build-brief`, and `harness-starter` with `git worktree` isolation and human checkpoints (`require_review_after`, `MAX_REPAIR_ATTEMPTS = 2`).
+* **Multi-Provider Support:** Materialized native subagent configs, safety hooks (`agent-safety-hooks`), and AI context exclusions (`ai-context-exclusion`) for **Gemini / Antigravity**, **Claude Code**, and **Cursor**.
+* **Data Layer & Governance:** Added `repository-pattern-governance` (SSOT + typed `DomainError`) and `compose-navigation-architecture`.
+
+---
+
+## [1.0.0] - 2026-09-28
+
+### Added
+* Initial modular **Android AI Workflow Foundation** release with Clean Architecture guardrails (`module-architecture-governance`, `viewmodel-architecture-governance`, `hilt`, `room-schema-governance`, `design-system-governance`, `kotlin-style`, `compiler`, `git-governance`), optional catalog separation (`.agents/catalog/`), and `workflow-initializer`.

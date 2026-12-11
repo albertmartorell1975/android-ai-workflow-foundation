@@ -4,14 +4,15 @@ This document defines the operating rules, repository structure, maintenance pro
 
 ## Project Overview
 
-The **Android AI Workflow Foundation** is a unified, provider-agnostic multi-agent workflow framework for Android development. This repository hosts the core multi-agent workflow engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `workflow-documenter`, `compiler`, `git-governance`, `foundation-evolve`), shared technical guardrails, optional catalog skills (`hook-creator`, `skill-creator`, `camerax`, `wear-compose-m3`, etc.), and framework documentation.
+The **Android AI Workflow Foundation** is a unified, provider-agnostic multi-agent workflow framework for Android development. This repository hosts the core multi-agent workflow engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `compiler`, `git-governance`, `foundation-evolve`), shared technical guardrails, optional catalog skills (`navigation-3`, `firebase-*`, `hook-creator`, `skill-creator`, `camerax`, `wear-compose-m3`, etc.), and framework documentation.
 
 ## Read First
 
 Before modifying skills, catalog plugins, templates, or documentation, consult:
 
 * `README.md` — Framework architecture, installation, visual role badges, human-in-the-loop philosophy, execution modes, and multi-provider adaptation.
-* `docs/overview.md` — Complete architectural design, modular layers, execution modes, and the 5-role `git worktree` pipeline.
+* `CHANGELOG.md` — Versioned release notes (`Keep a Changelog` / SemVer) and upgrade checklists for consuming projects.
+* `docs/overview.md` — Complete architectural design, v3.0 principles, modular layers, execution modes, and the 4-role `git worktree` pipeline.
 * `docs/security.md` — Unified security architecture, threat model, provider capability matrix, Android AppSec guardrails, and explicit boundaries.
 * `.agents/skills/README.md` — Canonical index of Active Foundation Skills and Optional Catalog Skills.
 
@@ -42,7 +43,7 @@ Before modifying skills, catalog plugins, templates, or documentation, consult:
   1. Update the skill's `SKILL.md` (and optional `references/` or `agents/openai.yaml` subfolders).
   2. Update the Foundation's Skills Index at `.agents/skills/README.md`.
   3. If it is a **Core Skill** (installed by default), register it in `package.json` under `agent-skills.skills`.
-  4. If it affects project templates or subagent instructions (`workflow-planner`, `workflow-implementer`, `workflow-validator`, `workflow-documenter`), synchronize `workflow-initializer/SKILL.md` and its provider-specific templates under `.agents/skills/workflow-initializer/references/` (`AGENTS_TEMPLATE.md`, `SUBAGENTS_TEMPLATE.md`, `SUBAGENT_SKILLS.json`, and `subagents/{claude,cursor,gemini}.md`).
+  4. If it affects project templates or subagent instructions (`workflow-planner`, `workflow-implementer`, `workflow-validator`), synchronize `workflow-initializer/SKILL.md` and its provider-specific templates under `.agents/skills/workflow-initializer/references/` (`AGENTS_TEMPLATE.md`, `SUBAGENTS_TEMPLATE.md`, `SUBAGENT_SKILLS.json`, and `subagents/{claude,cursor,gemini}.md`).
 * **KISS & Truthfulness**: Prefer simple, modular solutions. Never invent non-existent APIs or unverified framework rules.
 
 ## Definition of Done (DoD)
@@ -52,8 +53,9 @@ A maintenance or feature task on the Foundation repository is complete only when
 1. Target skill, manifest, or documentation changes are implemented following Foundation standards.
 2. All JSON/YAML files (`package.json`, `*.yaml`, `*.json`) pass syntax validation.
 3. `.agents/skills/README.md` and `workflow-initializer` templates (`references/`) are synchronized if skills or subagents were modified.
-4. All file references and Markdown links across `docs/` and `README.md` are valid and resolvable.
-5. No unintended changes remain, and the working tree is ready for user review via `@git-governance`.
+4. All file references and Markdown links across `docs/`, `README.md`, and `CHANGELOG.md` are valid and resolvable (`npm test` passes).
+5. Significant feature, structural, or breaking changes are recorded in `CHANGELOG.md` (with SemVer bump in `package.json` when releasing).
+6. No unintended changes remain, and the working tree is ready for user review via `@git-governance`.
 
 ## End of Session Protocol
 
