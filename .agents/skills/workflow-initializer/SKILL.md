@@ -1,9 +1,9 @@
 ---
 name: workflow-initializer
-description: Initializes a new or existing Android project with the unified Android AI Workflow Foundation multi-agent setup. Configures AGENTS.md, AI context exclusions, safety hooks, and provider-specific subagent definitions (implementer, validator, documenter) with git worktree isolation.
+description: Initializes a new or existing Android project with the unified Android AI Workflow Foundation multi-agent setup. Configures AGENTS.md, AI context exclusions, safety hooks, and provider-specific subagent definitions (planner, implementer, validator) with git worktree isolation.
 metadata:
   author: Albert Martorell Garcia
-  version: 2.2.2
+  version: 3.0.0
   keywords:
     - setup
     - initialization
@@ -24,10 +24,10 @@ If you are loaded in a project where `AGENTS.md` is missing, you MUST immediatel
 ### PHASE 1: Mandatory Foundation Deployment
 When this skill is activated, acknowledge the core foundation installed under `.agents/skills/`:
 
-1. **List Active Core Skills**: Read `.agents/skills/README.md` to present a summary of the active Core Workflow Engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `workflow-documenter`, `compiler`, `git-governance`, `foundation-evolve`, `hook-creator`, `skill-creator`) and Shared Engineering Guardrails (Architecture, Compose, Kotlin, Testing, Hilt, Room, Firebase). If `.agents/skills/README.md` is missing, fetch it from `https://raw.githubusercontent.com/albertmartorell1975/android-ai-workflow-foundation/develop/.agents/skills/README.md`.
+1. **List Active Core Skills**: Read `.agents/skills/README.md` to present a summary of the active Core Workflow Engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `compiler`, `git-governance`, `foundation-evolve`) and Shared Engineering Guardrails (Architecture, Compose, Kotlin, Testing, Hilt, Room). If `.agents/skills/README.md` is missing, fetch it from `https://raw.githubusercontent.com/albertmartorell1975/android-ai-workflow-foundation/develop/.agents/skills/README.md`.
 
 ### PHASE 2: Stack Auto-Detection & Interactive Selection
-The Foundation uses opinionated, industry-standard engineering defaults (**MVVM with Hybrid UI State**, **Hilt** for DI, **Room** for local database, and **Firebase** suite). Do not quiz the user about tech stack defaults, but **NEVER guess, assume, or bypass asking the user for the target AI Provider or optional catalog plugins**.
+The Foundation uses opinionated, industry-standard engineering defaults (**MVVM with Hybrid UI State**, **Hilt** for DI, **Room** for local database). Optional cloud/navigation plugins (`firebase-*`, `navigation-3`, etc.) live in `.agents/catalog/` so projects only install what they use. Do not quiz the user about core defaults, but **NEVER guess, assume, or bypass asking the user for the target AI Provider or optional catalog plugins**.
 
 1. **Project Auto-Inspection**:
    - **Project Name**: Read `rootProject.name` from `settings.gradle.kts` (or fallback to root directory name).
@@ -58,11 +58,12 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
      3. `Claude Code` (generates `.claude/agents/`, `.claude/settings.json`)
    - **Question 2: Optional Catalog Plugins (MANDATORY)**:
      Present the categorized optional plugins and ask the user to select which ones to install:
+     * **Navigation & Cloud (Firebase)**: `navigation-3`, `firebase-basics`, `firebase-auth-basics`, `firebase-remote-config-basics`
      * **Architecture & Planning**: `to-plan`, `using-chrisbanes-skills`
-     * **Hardware & System**: `camerax`, `wear-compose-m3`, `verified-email`, `agp-9-upgrade`, `play-billing-library-version-upgrade`, `play-policy-insights`
+     * **Hardware & System**: `camerax`, `wear-compose-m3`, `verified-email`, `appfunctions`, `agp-9-upgrade`, `play-billing-library-version-upgrade`, `play-policy-insights`
      * **Compose & UI**: `compose-animations`, `compose-stability-diagnostics`, `compose-recomposition-performance`, `compose-focus-navigation`, `compose-slot-api-pattern`, `compose-state-deferred-reads`
      * **Kotlin & Profiling**: `kotlin-control-flow`, `kotlin-functions`, `kotlin-multiplatform-expect-actual`, `kotlin-types-value-class`, `perfetto-trace-analysis`, `perfetto-sql`, `r8-analyzer`, `migrate-xml-views-to-jetpack-compose`, `hook-creator`, `skill-creator`
-     Ask: *"Which optional plugins would you like to install? (List their names separated by commas, or reply 'None')*
+     Ask: *"Which optional plugins would you like to install? (List their names separated by commas, or reply 'None')"*
    - **Question 3: GitHub CLI Installation (Conditional)**:
      If `gh` was not detected during auto-inspection, ask:
      *"GitHub CLI (`gh`) is not installed. Would you like me to install it now via your system package manager (`winget` / `brew` / `apt`) to enable zero-touch Pull Request delivery in publish mode? (Yes / No)"*
@@ -88,17 +89,17 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
      * For **Cursor**: `.agents/skills/workflow-initializer/references/subagents/cursor.md`
      * For **Claude Code**: `.agents/skills/workflow-initializer/references/subagents/claude.md`
    - Determine the active skills for subagents:
-     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`, `workflow-documenter`), take the baseline list from `SUBAGENT_SKILLS.json`.
-     * For `workflow-implementer`, append any optional catalog plugins installed into `.agents/skills/` during Phase 2.
+     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`), take the baseline list from `SUBAGENT_SKILLS.json`.
+     * For `workflow-implementer`, append any optional catalog plugins installed into `.agents/skills/` during Phase 2 (and append `navigation-3` to `workflow-planner` too if installed).
      * Filter all subagent skill lists to only include skills that are actually physically installed under `.agents/skills/` (preventing dangling references if the developer chose to install a custom subset of skills during `npx skills add`).
-   - Substitute the placeholders (`[INJECT_PLANNER_SKILLS]`, `[INJECT_IMPLEMENTER_SKILLS]`, `[INJECT_VALIDATOR_SKILLS]`, `[INJECT_DOCUMENTER_SKILLS]`) in the template with the filtered lists, formatted correctly for the chosen provider:
+   - Substitute the placeholders (`[INJECT_PLANNER_SKILLS]`, `[INJECT_IMPLEMENTER_SKILLS]`, `[INJECT_VALIDATOR_SKILLS]`) in the template with the filtered lists, formatted correctly for the chosen provider:
      * For **Antigravity**, format as: `  - skills/<skill-name>`
      * For **Claude Code**, format as: `  - <skill-name>`
      * For **Cursor**, format as: `- <skill-name>`
-   - Materialize the four subagent files (`workflow-planner`, `workflow-implementer`, `workflow-validator`, `workflow-documenter`) into the correct provider directory (`.agents/agents/`, `.claude/agents/`, or `.cursor/agents/`).
+   - Materialize the three subagent files (`workflow-planner`, `workflow-implementer`, `workflow-validator`) into the correct provider directory (`.agents/agents/`, `.claude/agents/`, or `.cursor/agents/`).
 3. **AI Context Exclusion & Safety Hooks Setup**:
    - Delegate context exclusion creation to the `ai-context-exclusion` skill, passing the user-selected AI Provider to materialize `.aiexclude`, `.cursorignore`, or `.claude/settings.json`.
-   - Delegate safety hooks setup to the `agent-safety-hooks` skill, passing the user-selected AI Provider to materialize the hook configuration and scripts into the provider's official location (`.claude/settings.json` + `.claude/hooks/{block-rm-rf.js, protect-harness-files.js, check-agents-size.js}`, `.agents/hooks.json` + `.agents/hooks/{block-rm-rf.js, protect-harness-files.js, check-agents-size.js}`, or `.cursor/hooks.json` + `.cursor/hooks/{block-rm-rf.js, protect-harness-files.js, check-agents-size.js}`).
+   - Delegate safety hooks setup to the `agent-safety-hooks` skill, passing the user-selected AI Provider to materialize the hook configuration and all four scripts (`block-rm-rf.js`, `protect-harness-files.js`, `check-agents-size.js`, `check-progress-size.js`) into the provider's official location (`.claude/settings.json` + `.claude/hooks/`, `.agents/hooks.json` + `.agents/hooks/`, or `.cursor/hooks.json` + `.cursor/hooks/`).
 4. **Git Baseline & Next Step Guidance**:
    - If not already initialized, run `git init` and establish the `main` and `develop` branches according to `git-governance`.
    - Guide the user on the two entry modes available next:

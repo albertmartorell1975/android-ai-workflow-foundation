@@ -1,8 +1,8 @@
 # Provider-Specific Subagent Templates (`workflow-initializer`)
 
-During **PHASE 3: Project Customization**, materialize the subagent configuration matching the user's selected **AI Provider** (`Gemini/Antigravity`, `Claude Code`, or `Cursor`) and ensure `.worktrees/` is added to the project's `.gitignore`.
+During **PHASE 3: Project Customization**, materialize the three subagent definitions (`workflow-planner`, `workflow-implementer`, `workflow-validator`) matching the user's selected **AI Provider** (`Gemini/Antigravity`, `Claude Code`, or `Cursor`) and ensure `.worktrees/` is added to the project's `.gitignore`.
 
-This template index establishes the canonical subagent definitions for each provider SDK. To prevent context saturation, the concrete agent templates are split into provider-specific reference files:
+To prevent context saturation, the concrete agent templates live in provider-specific reference files:
 
 - **Antigravity / Gemini**: [subagents/gemini.md](subagents/gemini.md)
 - **Cursor**: [subagents/cursor.md](subagents/cursor.md)
@@ -15,9 +15,8 @@ Each subagent is assigned the optimal model tier for its cognitive profile acros
 | Subagent Role | Cognitive Profile | Antigravity / Gemini | Claude Code | Cursor |
 | :--- | :--- | :--- | :--- | :--- |
 | 🔵 **`workflow-planner`** | Deep architectural reasoning & specification design | `inherit` | `opus` | `inherit` |
-| 🟡 **`workflow-implementer`** | High-speed deterministic code & test generation | `inherit` | `sonnet` | `fast` |
-| 🟢 **`workflow-validator`** | Strict independent 4-level audit & security analysis | `inherit` | `opus` | `inherit` |
-| 🔷 **`workflow-documenter`** | Concise English KDoc synthesis strictly on public contracts | `flash` | `haiku` | `fast` |
+| 🟡 **`workflow-implementer`** | High-speed deterministic code, concise KDoc & test generation | `inherit` | `sonnet` | `fast` |
+| 🟢 **`workflow-validator`** | Strict read-only 4-level audit (Anti-Slop, Architecture, Perf, Memory, Security) | `inherit` | `opus` | `inherit` |
 
 ---
 

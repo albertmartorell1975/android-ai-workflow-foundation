@@ -1,7 +1,7 @@
 {
   "name": "@albertmartorell/android-ai-workflow-foundation",
-  "version": "2.0.0",
-  "description": "Unified Multi-Agent Workflow Foundation for Android. Combines Clean Architecture guardrails, project harness tracking, and isolated git worktree subagents (orchestrator, planner, implementer, validator, documenter).",
+  "version": "3.0.0",
+  "description": "Unified Multi-Agent Workflow Foundation for Android. Combines Clean Architecture guardrails, compact project harness tracking, deterministic static auditing, and isolated git worktree subagents (orchestrator, planner, implementer, validator).",
   "scripts": {
     "postinstall": "echo \">>> MOTOR INSTALLED. Run 'Activate workflow-initializer' in your AI IDE to configure the Unified Multi-Agent Foundation Workflow.\"",
     "test": "node --test tests/*.test.mjs"
@@ -23,9 +23,6 @@
       "dependency-manager": ".agents/skills/dependency-manager/SKILL.md",
       "design-system-governance": ".agents/skills/design-system-governance/SKILL.md",
       "edge-to-edge": ".agents/skills/edge-to-edge/SKILL.md",
-      "firebase-auth-basics": ".agents/skills/firebase-auth-basics/SKILL.md",
-      "firebase-basics": ".agents/skills/firebase-basics/SKILL.md",
-      "firebase-remote-config-basics": ".agents/skills/firebase-remote-config-basics/SKILL.md",
       "foundation-evolve": ".agents/skills/foundation-evolve/SKILL.md",
       "git-governance": ".agents/skills/git-governance/SKILL.md",
       "harness-starter": ".agents/skills/harness-starter/SKILL.md",
@@ -34,13 +31,11 @@
       "kotlin-flow-state-event-modeling": ".agents/skills/kotlin-flow-state-event-modeling/SKILL.md",
       "kotlin-style": ".agents/skills/kotlin-style/SKILL.md",
       "module-architecture-governance": ".agents/skills/module-architecture-governance/SKILL.md",
-      "navigation-3": ".agents/skills/navigation-3/SKILL.md",
       "repository-pattern-governance": ".agents/skills/repository-pattern-governance/SKILL.md",
       "room-schema-governance": ".agents/skills/room-schema-governance/SKILL.md",
       "skills-index": ".agents/skills/README.md",
       "testing-setup": ".agents/skills/testing-setup/SKILL.md",
       "viewmodel-architecture-governance": ".agents/skills/viewmodel-architecture-governance/SKILL.md",
-      "workflow-documenter": ".agents/skills/workflow-documenter/SKILL.md",
       "workflow-planner": ".agents/skills/workflow-planner/SKILL.md",
       "workflow-implementer": ".agents/skills/workflow-implementer/SKILL.md",
       "workflow-initializer": ".agents/skills/workflow-initializer/SKILL.md",

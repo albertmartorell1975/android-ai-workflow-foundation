@@ -3,7 +3,7 @@ name: room-schema-governance
 description: Ensures Room database integrity, non-destructive schema evolution, tracked schema exports, and main-safe persistence rules.
 metadata:
   author: Albert Martorell Garcia
-  version: 2.0.0
+  version: 2.1.0
   keywords:
     - room
     - database
@@ -29,9 +29,12 @@ Whenever any `@Entity` class is modified, added, or deleted, you **MUST**:
 - Always set `exportSchema = true` on `@Database` and configure `room.schemaLocation` via KSP (or the `androidx.room` Gradle plugin).
 - Commit generated `<version>.json` files to Git. **NEVER** manually edit or delete historical schema JSON snapshots — they are required for future `@AutoMigration` steps and migration verification.
 
-### 3. Non-Destructive Migration Protocol
+### 3. Non-Destructive Migration Protocol & PR Migration Discipline
 - **Prefer `@AutoMigration(from = X, to = Y)`** (plus `AutoMigrationSpec` for column/table renames or deletions) for simple schema changes whenever `<X>.json` already exists in Git.
 - **Use manual `Migration(X, Y)`** when `<X>.json` is missing or custom SQL/data transformation is required. Follow the official `MIGRATION_<from>_<to>` constant convention (e.g., `MIGRATION_2_3`) grouped inside `<DatabaseName>Migrations.kt`, and register it with `.addMigrations(...)`.
+- **Deployed vs. Unapplied PR Migration Discipline**:
+  - **NEVER** rewrite or mutate migrations already merged/deployed to persistent environments.
+  - **Fix unapplied migrations in place**: During repair iterations or `review-fix` rounds on an open, unmerged PR, refine the PR's unapplied `MIGRATION_X_Y` and regenerated `<Y>.json` in place rather than stacking extra `MIGRATION_Y_Z` steps or copy-paste patches.
 - **NEVER** leave `.fallbackToDestructiveMigration(...)` in shared integration, staging, or release branches (permitted only for throwaway pre-v1 local prototypes).
 
 ### 4. Main-Safety & Transactions

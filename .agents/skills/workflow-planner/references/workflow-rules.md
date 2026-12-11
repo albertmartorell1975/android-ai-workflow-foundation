@@ -61,4 +61,4 @@ docs/features/<feature-id>/
     └── validation-report.md
 ```
 
-Whenever changes affect `.agents/skills/`, the specification's **Durable Documentation Impact** section MUST also instruct `workflow-documenter` to run `git status .agents/skills/` and synchronize `.agents/skills/README.md`.
+Whenever changes affect `.agents/skills/`, the specification's **Durable Documentation Impact** section MUST also instruct `workflow-orchestrator` (Stage 4 Consolidation) to run `git status .agents/skills/` and synchronize `.agents/skills/README.md`.

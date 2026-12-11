@@ -51,4 +51,4 @@ If neither exists, ask whether to run `@build-brief` first or accept a brief lis
 
 Emphasize the progression:
 
-`Build Brief -> Harness Starter (feature_list.json + PROGRESS.md) -> Workflow Orchestrator (Planner -> Implementer -> Validator -> Documenter)`
+`Build Brief -> Harness Starter (feature_list.json + PROGRESS.md) -> Workflow Orchestrator (Planner -> Implementer -> Validator)`

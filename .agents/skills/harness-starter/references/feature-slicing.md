@@ -6,7 +6,7 @@ Reference for `@harness-starter` when deriving `feature_list.json` and validatin
 
 ## 1. Feature Slicing (Atomic, Human-Reviewable PR Units)
 
-`feature_list.json` must contain **atomic, human-reviewable slices**: each entry maps `1:1` to a single focused Pull Request that `workflow-planner -> workflow-implementer -> workflow-validator -> workflow-documenter` can verify **and** a human engineer can review without cognitive overload. Do not set rigid file or line-count caps; instead, enforce semantic atomicity (no epics, no cross-cutting mega-slices, no low-level chores).
+`feature_list.json` must contain **atomic, human-reviewable slices**: each entry maps `1:1` to a single focused Pull Request that `workflow-planner -> workflow-implementer -> workflow-validator` can verify **and** a human engineer can review without cognitive overload. Do not set rigid file or line-count caps; instead, enforce semantic atomicity (no epics, no cross-cutting mega-slices, no low-level chores).
 
 Split a feature into ordered sub-slices chained via `depends_on` when:
 - Its title or behavior joins multiple domains, screens, or user flows with "and" / "/" / commas (e.g., split `auth-splash-login` into `auth-splash` and `auth-login`; split list + unrelated modal flows when each has distinct state/logic).
@@ -38,8 +38,8 @@ If the Android app is not bootstrapped yet, record in `PROGRESS.md` that product
 
 - [ ] `AGENTS.md` answers: what the project is, how to start, how to verify, and how the multi-agent pipeline works — provider-agnostic and **≤ 120 lines / 6 KB (6,144 bytes)**.
 - [ ] `feature_list.json` is valid JSON.
-- [ ] Every feature has `id`, `area`, `title`, `user_visible_behavior`, `depends_on`, `status`, optional `require_review_after`, optional `complexity` (`null` until assessed by `workflow-planner`), `verification`, `evidence`, `notes`.
+- [ ] Every feature has `id`, `area`, `title`, `user_visible_behavior`, `depends_on`, `status`, optional `require_review_after`, optional `complexity` (`null` until assessed by `workflow-planner`), optional `pr` & `last_verified_sha`, `spec_path`, `validation_path`, `verification`, `notes` (zero bloated `evidence` log arrays).
 - [ ] Every `depends_on` entry references an existing `id`, is not self-referencing, and creates no cycle.
-- [ ] `PROGRESS.md` names the standard startup and verification paths.
+- [ ] `PROGRESS.md` follows the compact live-board layout (**≤ 80 lines / 4 KB**) naming the standard startup and verification paths.
 - [ ] `.github/workflows/gate.yml` exists (or an existing CI workflow was preserved).
 - [ ] `docs/features/<feature-id>/{ui/screens,ui/resources,validator}/` exist for every feature.

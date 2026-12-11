@@ -1,58 +1,49 @@
-# Workflow Implementer Rules
+# Workflow Implementer Rules, KDoc & Assets
 
-## 1. Role Separation & Documentation Boundary
+## 1. Role Separation & Harness Ownership
 
-In the unified Foundation pipeline, implementation and documentation are separated across dedicated subagents:
-
-- **`workflow-implementer` (🟡)** focuses 100% on Clean Architecture code, graphic asset conversion, pure JVM unit tests, `@compiler` verification, and updating `feature_list.json` (`passing`) + `PROGRESS.md`.
-- **`workflow-documenter` (🔷)** runs after independent validation (`accept`) to author English KDoc, update `ARCHITECTURE.md` / `README.md`, and check off `[x]` items in `docs/features/<feature-id>/spec.md`.
-
-**Exception (`CONSTRAINTS.md` & `spec.md`)**:
-- Read `CONSTRAINTS.md` before implementing. If implementation or verification reveals a critical operational rule (`MUST` / `MUST NOT`) that future features must obey, append it to `CONSTRAINTS.md`.
-- If implementation discovers that `docs/features/<feature-id>/spec.md` was factually blocked or required a necessary technical deviation, document the exact deviation in `PROGRESS.md` so `workflow-validator` and `workflow-documenter` can verify it.
+- **`workflow-implementer` (🟡)** owns production code, concise English KDoc on new/modified public contracts, graphic asset conversion, pure JVM unit tests, and `static-audit.mjs` + `@compiler` self-verification inside `.worktrees/impl-<feature-id>`.
+- **`workflow-orchestrator` (🟣)** exclusively owns `PROGRESS.md`, `feature_list.json`, `spec.md` `[x]` updates, and durable project docs (`ARCHITECTURE.md`, `README.md`, `CONSTRAINTS.md`).
+- **Discovered Constraints & Spec Deviations**: Never edit `CONSTRAINTS.md`, `PROGRESS.md`, `feature_list.json`, or `spec.md` inside the implementer worktree (editing `CONSTRAINTS.md` is also blocked by `protect-harness-files.js`). Report any durable constraint or unavoidable spec deviation in your output summary so `workflow-orchestrator` records or escalates it cleanly.
 
 ---
 
-## 2. Self-Verification & Evidence Rules (Worktree Optimization)
+## 2. Concise English KDoc Rules (Anti-Bloat Contract)
 
-Because `workflow-validator` operates in a separate `git worktree` and avoids re-running expensive full Android Gradle builds when valid evidence is present, the implementer's self-verification evidence must be **complete, exact, and verifiable**:
+Author KDoc inline while writing or updating production Kotlin code, and keep it synchronized whenever a Repair Pass or `review-fix` round changes a signature:
 
-1. Execute the **`compiler`** skill verification suite:
-   - `./gradlew assembleDebug`
-   - `./gradlew lintDebug`
-   - `./gradlew testDebugUnitTest`
-2. Record the exact command strings, task outcomes (`BUILD SUCCESSFUL`, number of tests passed), and test class names in both `feature_list.json` (`evidence` array) and `PROGRESS.md`.
-3. If a check cannot run in the current repository state, record the exact technical reason and blocker. Never fake or fabricate command output.
-
-Feature status convention:
-
-- `in_progress`: Implementation or repair pass is underway.
-- `passing`: Implementation is complete, `@compiler` verification passed, and detailed evidence is recorded in `feature_list.json` and `PROGRESS.md`. Ready for `workflow-validator`.
-- `accepted`: Reserved exclusively for `workflow-orchestrator` after `workflow-validator` returns `accept` and `workflow-documenter` completes. Implementers MUST NOT set `accepted`.
-- `blocked`: Implementation cannot continue with the current spec/context.
+- **WHERE TO WRITE KDOC (1–3 concise English sentences)**:
+  - `public` Domain models/enums (invariants/units), repository interfaces (SSOT & `DomainError` contract), and `DomainError` sealed hierarchies.
+  - `public` UseCase classes (1–2 lines on business orchestration; do not repeat `invoke` if identical to class summary).
+  - `public` ViewModels (state/restoration contract), top-level `*UiState` sealed types, root reusable `public @Composable` components, and non-trivial `internal` helpers/stores/coordinators carrying meaningful state or invariants.
+- **ZERO-KDOC ZONES (strictly skip)**:
+  - `private` declarations, constant/primitive bags (`*Primitives`, `KEY_*`), plain DTOs, Room `@Entity` / `@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` functions, `*Test.kt` files, 1:1 delegating wrappers, and obvious `@param` / `@property` noise (`modifier`, `text`, `color`, `style`, `shape`, `enabled`, `onClick`, `content`, `icon`, `title`, `message`, `id`, `name`).
+- **Plain Text & Link Discipline**: Prefer plain English prose over excessive `[Symbol]` links; use `[Symbol]` references only when the symbol is imported in the same file. If the project configures Dokka, keep KDoc warning-free.
 
 ---
 
-## 3. Canonical `@compiler` Quality Gate Rule
+## 3. Self-Verification & Evidence Rules (Shared Worktree Reuse)
 
-Once a repository has a runnable Android baseline, the quality gate is defined deterministically by the canonical `@compiler` invocation:
+Because `workflow-validator` audits read-only inside the **same** hydrated `.worktrees/impl-<feature-id>` worktree (reusing the compiled APK and Gradle cache), leave the worktree clean and verified:
 
-```bash
-./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache
-```
-
-- **Exit code 0 (`BUILD SUCCESSFUL`)**: Quality gate passed. The implementer may mark the feature `passing`.
-- **Exit code != 0 (`BUILD FAILED`)**: Quality gate failed. The implementer MUST repair the failure before requesting validation.
-- During an explicitly pre-bootstrap phase where Android Gradle files do not yet exist, record that bootstrap is pending in `PROGRESS.md` and proceed with initial harness/module scaffolding.
+1. Run deterministic static audit on the diff:
+   ```bash
+   node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>
+   ```
+2. Run the project's `@compiler` verification suite (adapting to active product flavors):
+   - `./gradlew assembleDebug` (populates the APK reused by Level 4 emulator checks)
+   - `./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache`
+3. Commit all code/test/asset changes to `wt/impl-<feature-id>` (`git status --porcelain` empty) and return exact commands, commit SHA, test counts, and pass/fail status in your summary to `workflow-orchestrator` (never fake or fabricate results).
 
 ---
 
-## 4. Scope & Graphic Assets Rules
+## 4. Scope, Convergence & Graphic Assets Rules
 
-- **One feature per worktree session (`WIP=1`)**: Do not implement opportunistic adjacent features from `feature_list.json`.
-- **No false `passing` status**: Never mark a feature `passing` with failing tests or compilation errors.
+- **Smallest Correct Fix First**: Delete, simplify, or reuse existing code before introducing new helpers, wrappers, or abstractions. Never add speculative hooks or flags for hypothetical future features.
+- **One Feature Per Worktree (`WIP=1`)**: Do not implement opportunistic adjacent features or piggybacked cleanups.
+- **Review Convergence**: In Repair / `review-fix` passes, address only material findings with minimal localized edits; fix unapplied PR migrations in place instead of stacking patches.
 - **Graphic Assets Rule (`docs/features/<feature-id>/ui/`)**:
-  - Convert raw PNG/JPEG graphic assets located in `docs/features/<feature-id>/ui/resources/` (or `docs/ui/resources/`) into optimized `.webp` format and place them in the target UI module:
+  - Convert raw PNG/JPEG graphic assets in `docs/features/<feature-id>/ui/resources/` (or `docs/ui/resources/`) into optimized `.webp` format in the target UI module:
     * **Layer-Based topology**: `app/src/main/res/drawable/ic_<name>.webp`
     * **Feature-First topology**: `<feature>/presentation/src/main/res/drawable/ic_<name>.webp` (or `core/designsystem/src/main/res/drawable/ic_<name>.webp` if shared across features).
-  - **NEVER** convert full-screen mockups or screenshots located in `docs/features/<feature-id>/ui/screens/` (or `docs/ui/screens/`), which serve as visual reference layout guides only.
+  - **NEVER** convert full-screen mockups or screenshots in `docs/features/<feature-id>/ui/screens/` (or `docs/ui/screens/`) into drawables.

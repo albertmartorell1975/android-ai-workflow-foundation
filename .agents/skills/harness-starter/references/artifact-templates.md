@@ -22,21 +22,24 @@ Purpose: concise, provider-agnostic harness map and landing page for agents (ali
 
 * **Fast Compile Check (Iterative Coding)**: `./gradlew compileDebugKotlin` (fast Kotlin & KSP syntax check).
 * **Full APK & Hilt DI Graph Check**: `./gradlew assembleDebug` (verifies full Hilt graph, resources, Manifest, and builds the APK).
+* **Static Audit (`0` tokens)**: `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<id>`
 * **Canonical Verification Gate (`@compiler`)**: `./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache`
 * **CI Gate**: `.github/workflows/gate.yml` runs automatically on every Pull Request targeting `develop` or `main`.
-* **Active Pre-Execution Hooks**: Destructive commands (`rm -rf`, `git reset --hard`, autonomous `gh pr merge`) and commits exceeding the `AGENTS.md` size budget (max 120 lines / 6 KB) are deterministically blocked by project safety hooks.
+* **Active Pre-Execution Hooks**: Destructive commands (`rm -rf`, `git reset --hard`, autonomous `gh pr merge`), subagent harness edits, and commits exceeding `AGENTS.md` (120 lines / 6 KB) or `PROGRESS.md` (80 lines / 4 KB) budgets are blocked deterministically.
 
-## Core Guardrails (MUST / NEVER)
+## Core Guardrails & Engineering Discipline
 
 * **NEVER** push directly to `main`/`develop`, force-push, or merge Pull Requests autonomously (`@git-governance`).
-* **NEVER** import `android.*` dependencies in `:domain` modules or hardcode secrets/API keys.
-* **ALWAYS** execute feature work in an isolated `git worktree` (`WIP=1`) and pass the Local Verification Gate before completion.
-* **ALWAYS** preserve the `AGENTS.md` instruction budget (< 100 lines target, 120 lines hard cap); codify new recurring lessons into `CONSTRAINTS.md`.
+* **NEVER** import `android.*` in `:domain`/`:usecases` or hardcode secrets/API keys.
+* **Minimize accepted complexity**: Delete, simplify, or reuse existing code before adding helpers, wrappers, layers, or speculative code.
+* **Review convergence**: Fix material findings with the smallest correct change; never expand scope or reopen resolved findings without new evidence.
+* **Compact handoffs & honest evidence**: Keep `PROGRESS.md` as a concise live board (< 80 lines: state, active handoff, last 5 milestones) and tie verification claims (`Executed`/`Inspected`/`Inferred`/`Pending`) to the reviewed commit SHA.
+* **ALWAYS** execute feature work in an isolated `git worktree` (`WIP=1`), preserve the `AGENTS.md` budget (< 120 lines / 6 KB), and codify recurring lessons in `CONSTRAINTS.md`.
 
 ## Context Routing (Read First)
 
-1. `PROGRESS.md` — Current verified state, last gate execution, and session log.
-2. `feature_list.json` — Feature backlog, `depends_on`, checkpoints (`require_review_after`), and status (`not_started`, `in_progress`, `passing`, `accepted`, `blocked`).
+1. `PROGRESS.md` — Compact live state board (current state, active handoff, last 5 milestones).
+2. `feature_list.json` — Feature queue, `depends_on`, `complexity`, checkpoints (`require_review_after`), and status.
 3. `CONSTRAINTS.md` — Durable `MUST` / `MUST NOT` rules discovered via harness feedback loops.
 4. `CONTEXT.md` & `docs/build-brief.md` — Domain glossary and product scope (when present).
 5. `.agents/skills/README.md` — On-demand (*Just-In-Time*) modular skills and technical guardrails.
@@ -47,19 +50,18 @@ Read on demand: `ARCHITECTURE.md`, `DESIGN.md`, `docs/features/<feature-id>/spec
 
 ## Unified Multi-Agent Workflow (`foundation`)
 
-Every agent and subagent MUST prefix its responses and `PROGRESS.md` entries with its assigned badge:
-* 🟣 **`[ORCHESTRATOR · workflow-orchestrator]`** — Pipeline coordination, `feature_list.json`, `git worktree` lifecycle, APK hydration, durable Markdown/harness updates (`spec.md`, `PROGRESS.md`, `ARCHITECTURE.md`, `CONSTRAINTS.md`), atomic `@git-governance` commits, and PR publication + CI gate trigger.
-* 🔵 **`[PLANNER · workflow-planner]`** — Feature diagnosis and unified specification (`docs/features/<feature-id>/spec.md`).
-* 🟡 **`[IMPLEMENTER · workflow-implementer]`** — Clean Architecture code, pure JVM tests, and `@compiler` verification in an isolated `git worktree`.
-* 🟢 **`[VALIDATOR · workflow-validator]`** *(or 🔴 on `revise` / `block`)* — Read-only 4-level validation (Spec, Security, Compiler/Tests, Runtime) and `validation-report.md` in an isolated `git worktree` (`MAX_REPAIR_ATTEMPTS = 2`).
-* 🔷 **`[DOCUMENTER · workflow-documenter]`** — Concise English KDoc comments strictly on public project contracts in an isolated `git worktree` after acceptance.
+Every agent prefixes responses with its badge:
+* 🟣 **`[ORCHESTRATOR · workflow-orchestrator]`** — Queue, single hydrated feature worktree, exclusive owner of `PROGRESS.md` & `feature_list.json`, durable `.md` updates, atomic `@git-governance` commits, and PR delivery.
+* 🔵 **`[PLANNER · workflow-planner]`** — Feature diagnosis, semantic PR slicing, `complexity`, and unified contract (`docs/features/<feature-id>/spec.md`).
+* 🟡 **`[IMPLEMENTER · workflow-implementer]`** — Clean Architecture code, concise English KDoc on public contracts, pure JVM tests, `static-audit.mjs`, and `@compiler` in `.worktrees/impl-<feature-id>`.
+* 🟢 **`[VALIDATOR · workflow-validator]`** *(or 🔴 on `revise` / `block`)* — Read-only 4-level auditor inside `.worktrees/impl-<feature-id>` (Spec & Anti-Slop, Security/Scope, `static-audit.mjs` + Architecture/Perf/Memory, Runtime Probes; `MAX_REPAIR_ATTEMPTS = 2`).
 
 ### Human Checkpoints & Execution Modes
 * **Checkpoints (`require_review_after`)**: Configurable per feature (`"planner"`, `"implementer"`, `"validator"`, or array). Recommended high-leverage pattern: supervise after `"planner"` (`spec.md`) and via GitHub Pull Request review.
 * **Execution Modes**:
-  1. **Backlog Mode**: `@build-brief` -> `@harness-starter` -> `@workflow-orchestrator` (auto-detects open PR reviews first, then executes ready features from `feature_list.json` whose `depends_on` are accepted, PR-clean, and merged into `develop`).
-  2. **Standalone Mode**: Pass an ad-hoc feature to `@workflow-orchestrator` -> runs the same pre-flight PR audit & `depends_on` PR-clean gate, registers, plans, implements, validates, documents in isolated worktrees, opens the PR, and supports the `review-fix` loop.
-  3. **Post-PR Review (`review-fix`)**: Automatically extracts GitHub PR review & inline code comments via `gh api` (or user prompt) into `pr-review.md` (`## PR Review Round #N`), repairs, re-validates, and pushes the delta to the open PR while blocking dependent features until resolved.
+  1. **Backlog Mode**: `@build-brief` -> `@harness-starter` -> `@workflow-orchestrator` (auto-detects open PR reviews first, then runs ready features whose `depends_on` are accepted, PR-clean, and merged into `develop`).
+  2. **Standalone Mode**: Pass an ad-hoc feature to `@workflow-orchestrator` -> runs pre-flight PR audit & `depends_on` gate, plans, implements (with KDoc), validates in the shared feature worktree, consolidates, opens the PR, and supports `review-fix`.
+  3. **Post-PR Review (`review-fix`)**: Extracts trusted GitHub PR comments via `fetch-pr-review.mjs` into `pr-review.md` (`## PR Review Round #N`), repairs, re-validates (with Fast Path for bounded deltas), and pushes the delta while blocking dependent features until merged.
 ```
 
 ## `.github/workflows/gate.yml`
@@ -166,30 +168,30 @@ jobs:
 
 ## `PROGRESS.md`
 
-Purpose: current verified state first, lightweight history second.
+Purpose: compact live status board (strictly **≤ 80 lines / 4 KB**, enforced by `check-progress-size.js`). Owned exclusively by `workflow-orchestrator` (and `workflow-planner` on Stage 1 init). Never turn this file into a verbose append-only session diary — historical detail belongs in `git log` and `docs/features/<feature-id>/validator/validation-report.md`.
 
 ```md
-# Progress Log
+# Progress Board
 
-## Current Verified State
+## Current State
 
-- Repository root: `[absolute or relative path]`
-- Standard startup/verification gate: `@compiler` canonical check (`./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache`)
-- Current next ready feature: `[feature id]`
-- Current blocker: `[none / blocker]`
-- Last verified at: `[date or not yet verified]`
+- Repository root: `[absolute or relative path]` (base branch: `develop`)
+- Canonical verification gate: `./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache`
+- Active / next ready feature: `[feature-id]`
+- Open PRs / blockers: `none`
+- Last verified: `[date] @ <short-sha>`
 
-## Session Log
+## Active Handoff
 
-### Session 001
+- Goal: Initialize project harness and plan first ready feature.
+- In-flight notes / pending decisions: `none`
+- Next step: Run `@workflow-orchestrator` for `[feature-id]`.
 
-- Date: `[date]`
-- Agent: 🟣 `[ORCHESTRATOR · harness-starter]`
-- Goal: Initialize the project startup harness.
-- Completed: `AGENTS.md`, `PROGRESS.md`, `CONSTRAINTS.md`, `feature_list.json`, and `.github/workflows/gate.yml` created or updated.
-- Verification run: `[json validation / gradle check]`
-- Files or artifacts updated: `[list]`
-- Next best step: `[run workflow-orchestrator for <feature-id>]`
+## Recent Milestones (Last 5 — Rolling FIFO)
+
+| Date | Feature | Status / PR | SHA | Key Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `[date]` | `harness-init` | `done` | `<sha>` | Initialized `AGENTS.md`, `PROGRESS.md`, `CONSTRAINTS.md`, `feature_list.json`, and CI gate. |
 ```
 
 ## `CONSTRAINTS.md`
@@ -207,7 +209,7 @@ Record only durable `MUST` and `MUST NOT` rules that future sessions and subagen
 
 ## `feature_list.json`
 
-Purpose: machine-readable feature state. Generate valid JSON only.
+Purpose: lightweight, machine-readable feature queue (owned by `workflow-orchestrator` and `workflow-planner`). Detailed verification evidence lives strictly in `validation_path` (`docs/features/<feature-id>/validator/validation-report.md`) — never bloat `feature_list.json` with log arrays. Generate valid JSON only.
 
 Schema:
 
@@ -222,13 +224,14 @@ Schema:
     "status": "not_started",
     "require_review_after": null,
     "complexity": null,
+    "pr": null,
+    "last_verified_sha": null,
     "spec_path": "docs/features/short-kebab-case-id/spec.md",
     "validation_path": "docs/features/short-kebab-case-id/validator/validation-report.md",
     "verification": [
       "./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache",
       "Concrete acceptance or pure JVM unit test verification step."
     ],
-    "evidence": [],
     "notes": "Relevant constraints, source docs, dependencies, or known risks."
   }
 ]
@@ -237,24 +240,24 @@ Schema:
 Status values:
 
 - `not_started`: Feature has not entered implementation yet.
-- `in_progress`: Currently being implemented or repaired by `workflow-implementer`.
-- `passing`: `workflow-implementer` completed implementation and passed `@compiler` self-verification; ready for `workflow-validator`.
-- `accepted`: `workflow-validator` returned `accept`, `workflow-documenter` updated documentation, and `workflow-orchestrator` persisted acceptance.
+- `in_progress`: Currently being implemented or repaired (set by `workflow-orchestrator` before spawning `workflow-implementer`).
+- `passing`: `workflow-implementer` passed `static-audit.mjs` + `@compiler` self-verification; ready for `workflow-validator` (set by `workflow-orchestrator`).
+- `accepted`: `workflow-validator` returned `accept` and `workflow-orchestrator` persisted `validation-report.md` + `last_verified_sha` and consolidated atomic commits.
 - `blocked`: Implementation or validation cannot proceed due to an explicit blocker recorded in `notes` and `PROGRESS.md`.
 
 `require_review_after` values (Optional Human-in-the-Loop Checkpoints):
 
-- `null` (or omitted): Unattended autonomous execution. Pipeline runs `planner -> implementer -> validator -> documenter` without stopping.
+- `null` (or omitted): Unattended autonomous execution. Pipeline runs `planner -> implementer -> validator` without stopping.
 - `"planner"`: Pause after `workflow-planner` creates `docs/features/<feature-id>/spec.md`. The developer inspects architecture decisions, API contracts, and acceptance scenarios before code is written.
-- `"implementer"`: Pause after `workflow-implementer` passes compiler self-verification (`status: passing`), before `workflow-validator` audits.
-- `"validator"`: Pause after `workflow-validator` returns `accept`, before `workflow-documenter` and final git consolidation. The developer reviews the code diff and `validation-report.md`.
+- `"implementer"`: Pause after `workflow-implementer` passes self-verification (`status: passing`), before `workflow-validator` audits.
+- `"validator"`: Pause after `workflow-validator` returns `accept`, before final git consolidation. The developer reviews the code diff and `validation-report.md`.
 - `["planner", "validator"]` (Array): Pause at multiple stages for critical features (e.g. payment flows, core architecture shifts).
 - *Permissive Evaluation*: Any unrecognized string, unknown value, or invalid stage name is treated permissively as `null` (autonomous flow continues without blocking).
 
 `complexity` values (Optional — Solely Owned by `workflow-planner`):
 
 - `null` (default at harness creation): Pending technical refinement. `@harness-starter` MUST NOT guess complexity before inspecting implementation code.
-- `"low"` | `"medium"` | `"high"`: Assigned exclusively by `workflow-planner` during Stage 1 after inspecting the codebase, guiding model selection for the autonomous execution loop (Stages 2–6).
+- `"low"` | `"medium"` | `"high"`: Assigned exclusively by `workflow-planner` during Stage 1 after inspecting the codebase, guiding model selection and Fast Path eligibility for Stages 2–5.
 - *Permissive Evaluation*: If omitted, `null`, or unrecognized during execution (e.g. legacy specs), `@workflow-orchestrator` treats it permissively as `"medium"` without blocking.
 
 ## `.gitattributes` (PR Diff Noise Collapse)

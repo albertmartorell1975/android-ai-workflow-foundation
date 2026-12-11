@@ -11,7 +11,7 @@ Configured per feature in `feature_list.json` or requested ad-hoc in the prompt:
 - `null` / omitted: fully autonomous.
 - `"planner"`: pause after `spec.md` is written.
 - `"implementer"`: pause after `status: passing`, before validation.
-- `"validator"`: pause after `accept`, before documentation and consolidation.
+- `"validator"`: pause after `accept`, before final git consolidation.
 - Array (e.g. `["planner", "validator"]`): pause at several stages for critical features.
 - Unrecognized values are treated permissively as `null`.
 
@@ -19,7 +19,7 @@ Configured per feature in `feature_list.json` or requested ad-hoc in the prompt:
 
 When a checkpointed stage completes, pause, show the stage summary with clickable artifact links, and offer:
 
-- **Extra payload for `"planner"` checkpoint**: Always include the feature's code-verified **`complexity`** (`low` | `medium` | `high`, defaulting permissively to `medium` if omitted on a legacy spec) and **`Execution Model Guidance (Stages 2–6)`** from `spec.md` Section 1 so the developer can keep or switch the active chat model before resuming the autonomous `Implementer ⇄ Validator` loop (Block 2).
+- **Extra payload for `"planner"` checkpoint**: Always include the feature's code-verified **`complexity`** (`low` | `medium` | `high`, defaulting permissively to `medium` if omitted on a legacy spec) and **`Execution Model Guidance (Stages 2–5)`** from `spec.md` Section 1 so the developer can keep or switch the active chat model before resuming the autonomous `Implementer ⇄ Validator` loop (Block 2).
 
 1. **`[Approve & Proceed]`** — continue to the next stage.
 2. **`[Human Guidance / Hint]`** — re-run the stage or pass guidance to the next one.
@@ -32,7 +32,7 @@ When a checkpointed stage completes, pause, show the stage summary with clickabl
 
 The Implementer ⇄ Validator repair loop is bounded by `MAX_REPAIR_ATTEMPTS = 2`. If still unresolved, stop autonomous looping, preserve `.worktrees/impl-<feature-id>`, set status to `needs_human_review`, and offer:
 
-1. **Override** — commit manual edits and proceed to the Documenter.
+1. **Override** — commit manual edits and proceed directly to Stage 4 Consolidation.
 2. **Human Hint** — reset `repair_attempts = 1` and re-run the Implementer with the hint.
 3. **Re-plan** — discard the implementer worktree and return to Stage 1 (`workflow-planner`).
 4. **Cancel** — discard the implementer worktree and keep `needs_human_review`.

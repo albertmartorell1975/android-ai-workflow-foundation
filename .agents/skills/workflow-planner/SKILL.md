@@ -3,7 +3,7 @@ name: workflow-planner
 description: Foundation-native Feature Planner and Specification Architect. Analyzes the repository and feature requirements to produce the unified implementation specification at docs/features/<feature-id>/spec.md before handing off to workflow-implementer.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 2.6.0
+  version: 3.0.0
   keywords:
     - workflow
     - planning
@@ -40,7 +40,7 @@ You are the **Feature Planner & Specification Architect** subagent (or standalon
   - `viewmodel-architecture-governance` — Passive Initialization Mandate (`stateIn`), Hybrid UI State Pattern, `DomainError` + `UiText` resource isolation, and Single-Activity Process Death resilience (`SavedStateHandle`).
   - `hilt` & `room-schema-governance` — Dependency injection wiring and Room persistence schema/migration rules.
   - `design-system-governance`, `compose-state-hoisting`, `compose-modifier-and-layout-style` — Stateful `Screen` vs Stateless `Content` separation, `rememberSaveable` UI survival, string resource extraction (`stringResource`), and `@Preview` coverage.
-  - `adaptive`, `compose-navigation-architecture`, `navigation-3`, `edge-to-edge` — Window size classes, multi-pane tablet layouts, type-safe navigation routes/state holders, and system/IME insets.
+  - `adaptive`, `compose-navigation-architecture`, `edge-to-edge` — Window size classes, multi-pane tablet layouts, type-safe navigation routes/state holders, and system/IME insets (consult optional `navigation-3` plugin if installed).
   - `testing-setup` — Pragmatic pure-JVM unit testing strategy (ViewModels and Mappers; zero Robolectric UI tests) and strict test budgets.
 
 - **Do**: Inspect the repository, clarify ambiguities with the user, and generate the unified specification at **`docs/features/<feature-id>/spec.md`**.
@@ -84,7 +84,7 @@ When planning a feature (either invoked by **`workflow-orchestrator`** or direct
     2. **Single-Layer Assertion Rule**: Each rule or edge case MUST be tested at the lowest layer that owns it and never duplicated across higher layers.
     3. **Zero Trivial Tests**: Never plan tests for pure `data class` models, 1:1 pass-through UseCases, static preview data, 1:1 mappers, or simple collection wrappers.
     4. **Zero Robolectric UI Tests**: Never plan `*ScreenTest` or `NavigationTest` using Robolectric. Tests in `:app` must be pure JVM unit tests (`*ViewModelTest`, `*UiMapperTest`).
-  - **Execution Complexity Assessment (Sole Owner)**: After inspecting the real codebase and designing the checklist, classify execution complexity as `low`, `medium`, or `high` per `references/workflow-phases-template.md` (§2.8), persist `"complexity"` into `feature_list.json`, and record `complexity` plus `Execution Model Guidance (Stages 2–6)` in `spec.md` Section 1.
+  - **Execution Complexity Assessment (Sole Owner)**: After inspecting the real codebase and designing the checklist, classify execution complexity as `low`, `medium`, or `high` per `references/workflow-phases-template.md` (§2.8), persist `"complexity"` into `feature_list.json`, and record `complexity` plus `Execution Model Guidance (Stages 2–5)` in `spec.md` Section 1.
 * **PHASE 3: Unified Spec Output (`docs/features/<feature-id>/spec.md`)**
   - Save the specification at **`docs/features/<feature-id>/spec.md`** following the mandatory template in [Workflow Phases & Unified Spec Template](references/workflow-phases-template.md).
   - Ensure `docs/features/<feature-id>/ui/screens/`, `docs/features/<feature-id>/ui/resources/`, and `docs/features/<feature-id>/validator/` exist.

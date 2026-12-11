@@ -63,7 +63,7 @@ When invoked during project kickoff (e.g. delegated from `workflow-initializer`)
 When converting or synchronizing exclusion rules between providers, translate the **semantic rules**, not simple string copies.
 
 ### Non-Negotiable Safety & Non-Interference Constraints
-* **NEVER exclude `.worktrees/**`** in `.aiexclude`, `.cursorignore`, or `.claude/settings.json`. Subagents (`workflow-implementer`, `workflow-validator`, `workflow-documenter`) execute inside `.worktrees/*` and require full AI tool readability there; `.worktrees/` belongs strictly in `.gitignore`.
+* **NEVER exclude `.worktrees/**`** in `.aiexclude`, `.cursorignore`, or `.claude/settings.json`. Subagents (`workflow-implementer`, `workflow-validator`) execute inside `.worktrees/*` and require full AI tool readability there; `.worktrees/` belongs strictly in `.gitignore`.
 * **Preserve safe templates**: `.env.example`, `.env.sample`, and `.env.template` MUST remain readable across all providers.
 * **Keep opt-in patterns commented out by default**: Do NOT activate `**/google-services.json` or broad filename globs (`**/*token*`, `**/*password*`, `**/*api-key*`) in the baseline, as they can break Firebase Gradle inspection or hide Kotlin source files like `TokenRepository.kt`.
 

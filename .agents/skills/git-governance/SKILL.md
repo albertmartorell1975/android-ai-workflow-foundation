@@ -54,7 +54,7 @@ Agents must identify the correct parent branch based on the task type and the cu
 
 5. **Execution Boundary & Explicit Consent**:
    - **Default Mode (Manual)**: By default outside the automated feature pipeline, the agent diagnoses branches, stages files (`git add`), and generates Conventional Commit messages. The agent MUST present the proposed `git commit` command and wait for the user to execute it manually.
-   - **Accepted Feature Delivery Authorization**: Once a feature completes validation (`workflow-validator` verdict `accept`) and documentation (`workflow-documenter`) and reaches `status: accepted`, the agent IS AUTHORIZED to execute clean push `git push -u origin feature/<feature-id>` (or `--force-with-lease` after parallel rebase; never destructive forced push) and create the Pull Request via `gh pr create` so that GitHub Actions CI runs immediately.
+   - **Accepted Feature Delivery Authorization**: Once a feature completes validation (`workflow-validator` verdict `accept`) and reaches `status: accepted`, the agent IS AUTHORIZED to execute clean push `git push -u origin feature/<feature-id>` (or `--force-with-lease` after parallel rebase; never destructive forced push) and create the Pull Request via `gh pr create` so that GitHub Actions CI runs immediately.
    - **Override Mode (Autonomous)**: The agent IS AUTHORIZED to execute `git commit` or `git push` autonomously via shell commands whenever explicitly commanded by the user (e.g., "commit and push this", "apply git-governance to push", or "publish this PR").
    - **Absolute Human Boundary (Never Merge)**: Autonomous merging of Pull Requests (`develop`, `main`) remains strictly PROHIBITED under all circumstances. PR review, approval, and merging are 100% human-owned.
 

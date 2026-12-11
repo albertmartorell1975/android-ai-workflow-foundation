@@ -33,7 +33,7 @@ Identify whether UI changes are needed. When applicable, describe:
 * Dedicated feature folders under:
   - `docs/features/<feature-id>/ui/screens/` (full-screen mockups/reference guides ONLY — **MUST NOT** be converted into Android drawables).
   - `docs/features/<feature-id>/ui/resources/` (raw PNG/JPEG graphic assets — **MUST** be converted into optimized `.webp` format in the target UI module: `app/src/main/res/drawable/ic_<name>.webp` for Layer-Based projects, or `<feature>/presentation/src/main/res/drawable/ic_<name>.webp` / `core/designsystem/src/main/res/drawable/` for Feature-First projects).
-* Loading, error, empty, and success states, navigation implications (`navigation-3`), accessibility, adaptive layout considerations (`adaptive`, `edge-to-edge`), and **Process Death & State Restoration** (enumerating every distinct stateful screen, non-root destination, and critical persistable UI state for Level 4 Probes 4A & 4B).
+* Loading, error, empty, and success states, navigation implications (type-safe Navigation Compose or optional `navigation-3` if installed), accessibility, adaptive layout considerations (`adaptive`, `edge-to-edge`), and **Process Death & State Restoration** (enumerating every distinct stateful screen, non-root destination, and critical persistable UI state for Level 4 Probes 4A & 4B).
 
 ### 2.4 API Layer
 When an API is involved, define: HTTP methods, routes, request parameters, DTOs/JSON schemas, authentication requirements, and error mapping contracts. If not involved, explicitly state `"No API changes required"`.
@@ -41,12 +41,12 @@ When an API is involved, define: HTTP methods, routes, request parameters, DTOs/
 ### 2.5 Persistence Layer
 When persistence is involved, detail: storage requirements (Room, DataStore), database schema changes, entities, DAO/repository changes, and migrations. If not involved, explicitly state `"No persistence changes required"`.
 
-### 2.6 Durable Documentation Impact (For `workflow-documenter` & Stage 5)
-Explicitly specify which durable documents require updates after validation passes:
-* **Public KDoc Targets (`workflow-documenter`)**: List ONLY `public` classes, interfaces, and root reusable APIs with non-obvious contracts (Domain models/repositories, UseCases, ViewModels, root Design System components). Never list `internal`/`private` classes (`*Impl`, `*Primitives`, DTOs, Entities, DAOs, UI Mappers), `@Preview` functions, or repetitive 1:1 delegating wrappers.
-* **`ARCHITECTURE.md`**: `create` / `update` / `not needed` — reason.
-* **`CONSTRAINTS.md`**: `create` / `update` / `not needed` — reason.
-* **`README.md` / `.agents/skills/README.md`**: `update` / `not needed` — reason.
+### 2.6 Durable Documentation Impact (Implementer KDoc & Stage 4 Consolidation)
+Explicitly specify which KDoc and durable documents require updates:
+* **Public KDoc Targets (`workflow-implementer`)**: List ONLY `public` classes, interfaces, and root reusable APIs (plus non-trivial `internal` helpers) with non-obvious contracts requiring concise 1–3 sentence English KDoc. Never list `private` classes, `*Primitives`, DTOs, Entities, DAOs, trivial 1:1 mappers, `@Preview` functions, or 1:1 delegating wrappers.
+* **`ARCHITECTURE.md` (Stage 4 Orchestrator)**: `create` / `update` / `not needed` — reason.
+* **`CONSTRAINTS.md` (Stage 4 Orchestrator)**: `create` / `update` / `not needed` — reason.
+* **`README.md` / `.agents/skills/README.md` (Stage 4 Orchestrator)**: `update` / `not needed` — reason.
 * **Superseded / Legacy Docs**: `delete <paths>` / `not needed` — inspect existing `docs/` for legacy records or outdated guides superseded by this feature and explicitly schedule their deletion or replacement so stale documentation does not linger.
 
 ### 2.7 Granular Actionable Clean Architecture Checklist (For `workflow-implementer`)
@@ -54,13 +54,13 @@ Create an ordered step-by-step checklist following the project's Clean Architect
 `Database / Models → Domain (:domain or :<feature>:domain) → Data (:data or :<feature>:data) → UseCase (:usecases or :<feature>:usecases) → UI / Presentation (:app or :<feature>:presentation + :app wiring) → UI Design Assets → Pragmatic High-Value Testing (0-6 tests total) → Compiler Self-Verification`
 
 ### 2.8 Execution Complexity Assessment (Sole Owner)
-After inspecting the real codebase and completing the layer breakdown, determine the feature's execution complexity for the downstream autonomous loop (`Implementer ⇄ Validator`, Stages 2–6) using this objective rubric:
-* **`low`**: Isolated change in a single layer/module (e.g. retiring dead screens/routes/strings, localized UseCase or mapper adjustment, static config), zero new reactive state/concurrency/schema migrations, minimal regression risk.
-  - *Execution Model Guidance*: Safe to switch the active chat model to a fast/mid-tier model before approving Stages 2–6.
+After inspecting the real codebase and completing the layer breakdown, determine the feature's execution complexity for the downstream autonomous loop (`Implementer ⇄ Validator`, Stages 2–5) using this objective rubric:
+* **`low`**: Isolated change in a single layer/module (e.g. retiring dead screens/routes/strings, localized UseCase or mapper adjustment, static config), zero new reactive state/concurrency/schema migrations, minimal regression risk. Eligible for Fast Path validation when no UI/navigation/state contract changes.
+  - *Execution Model Guidance*: Safe to switch the active chat model to a fast/mid-tier model before approving Stages 2–5.
 * **`medium`**: Bounded feature slice (e.g. single screen/flow or contained refactor) following established repository patterns (DI, passive ViewModel, Compose hoisting, `SavedStateHandle`), moderate verification scope.
-  - *Execution Model Guidance*: Safe to switch to a mid-tier model before approving Stages 2–6 (or keep top-tier for extra margin).
+  - *Execution Model Guidance*: Safe to switch to a mid-tier model before approving Stages 2–5 (or keep top-tier for extra margin).
 * **`high`**: Cross-layer contract or schema changes (Room migrations, core domain/error hierarchy), complex state/concurrency/ViewModel unification, multi-theme/adaptive/deep-link runtime complexity, or novel architectural patterns with high regression risk.
-  - *Execution Model Guidance*: Keep a top-tier model throughout the autonomous Stages 2–6 execution loop.
+  - *Execution Model Guidance*: Keep a top-tier model throughout the autonomous Stages 2–5 execution loop.
 
 Persist `"complexity": "low" | "medium" | "high"` into the feature's entry in `feature_list.json` (in both Backlog Mode and Standalone Mode) before finishing Phase 3.
 
@@ -88,7 +88,7 @@ The file MUST follow this unified Markdown structure:
 * **`depends_on`:** `[...]`
 * **`status`:** `not_started`
 * **`complexity`:** `low` | `medium` | `high` — [1-line rationale grounded in inspected code]
-* **Execution Model Guidance (Stages 2–6):** [Concrete recommendation for the autonomous `Implementer ⇄ Validator` loop based on `complexity`]
+* **Execution Model Guidance (Stages 2–5):** [Concrete recommendation for the autonomous `Implementer ⇄ Validator` loop based on `complexity`]
 * **`module_topology`:** `Layer-Based (:domain, :usecases, :data, :app)` | `Feature-First (:<feature>:domain, :<feature>:usecases, :<feature>:data, :<feature>:presentation + :core:* + :app)`
 * **Objective:** Brief analysis of what is being built.
 * **Identified Ambiguities / Assumptions:** Key technical decisions that were clarified or explicitly accepted.
@@ -148,8 +148,8 @@ so I can [expected outcome].
 ### Persistence
 [Describe Room/DataStore entities, DAOs, and migrations, or state "No persistence changes required".]
 
-## 5. Durable Documentation Impact (For `workflow-documenter` & Stage 5)
-* **KDoc Targets (concise public APIs only — zero `internal`/`private` types, `@Preview`s, or 1:1 wrappers):** [List new/modified `public` contracts in Domain, UseCase, or UI/Design System requiring concise 1–3 line English KDoc, or `None`]
+## 5. Durable Documentation Impact (Implementer KDoc & Stage 4 Consolidation)
+* **KDoc Targets (`workflow-implementer` — concise public APIs & non-trivial `internal` contracts only; zero `private`, DTOs, `@Preview`s, or 1:1 wrappers):** [List new/modified contracts requiring concise 1–3 line English KDoc, or `None`]
 * **`ARCHITECTURE.md`:** create / update / not needed — [reason]
 * **`CONSTRAINTS.md`:** create / update / not needed — [reason]
 * **`README.md` / `.agents/skills/README.md`:** update / not needed — [reason]
@@ -179,14 +179,14 @@ so I can [expected outcome].
 - [ ] **Testing & Integration (Pragmatic High-Value Testing & Closed Test Plan):**
   - *Budget*: Max 1-3 `@Test` per class and **0-6 `@Test` total** across the feature (pure JVM only with Manual Fakes; no Compose/Robolectric screen tests; zero cross-layer duplication; zero trivial tests).
   - *Planned `*Test.kt` files*: [List exact `<ClassName>Test.kt` -> `@Test` method names and the production branch/calculation/state transition each covers — including `SavedStateHandle(mapOf(...))` cold-restoration coverage whenever a ViewModel uses `SavedStateHandle`, either dedicated or integrated into a cohesive `*ViewModelTest` — or state `0 tests` for layers with no branching/transformation logic].
-- [ ] **Compiler Self-Verification (MANDATORY):** Execute the `compiler` skill verification suite (`assembleDebug`, `lintDebug`, `testDebugUnitTest`) and record evidence in `PROGRESS.md` and `feature_list.json` (`status: "passing"`).
+- [ ] **Static Audit & Compiler Self-Verification:** Run `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>` (zero blockers) and the `compiler` suite (`assembleDebug`, `lintDebug`, `testDebugUnitTest`), commit code/tests/KDoc to `wt/impl-<feature-id>`, and return exact verification evidence to `workflow-orchestrator` (never edit `PROGRESS.md` or `feature_list.json` inside the worktree).
 
 ## 7. Validator Checklist (For `workflow-validator`)
 
-- [ ] Implementation stays strictly within `<feature-id>` scope (`WIP=1`) and `CONSTRAINTS.md`.
+- [ ] Implementation stays strictly within `<feature-id>` scope (`WIP=1`), minimizes accepted complexity (anti-slop), and respects `CONSTRAINTS.md`.
 - [ ] All Acceptance Scenarios (`Given/When/Then`) are satisfied with real behavior (no fake/hardcoded stubs).
-- [ ] Clean Architecture & SOLID invariants (`architecture-solid-audit.md`, all 18 Triggers incl. Trigger #18 Process Death) and security rules (`android-intent-security`) are respected across all layers.
+- [ ] `static-audit.mjs` passes with zero blockers; Architecture/SOLID invariants (incl. Trigger #18 Process Death), KDoc accuracy/anti-bloat, Security (`android-intent-security`), and conditional Compose Performance & Memory Leak checks pass.
 - [ ] `@compiler` verification evidence is present and valid; pure JVM unit tests (`testing-setup`) verify real behavior within the strict Test Budget (1-3 tests/class, 0-6 tests/feature, zero cross-layer duplication, zero trivial/watermelon tests).
-- [ ] On an active emulator with stateful UI, Level 4 Probes 4A & 4B (`PID_AFTER != PID_BEFORE`) pass across every stateful screen, non-root route, and critical persistable state declared in Section 4 (recorded in Validation Report §3.3), or Level 4 is recorded as `SKIPPED (headless)` / `N/A`.
-- [ ] Structured validation report written to `docs/features/<feature-id>/validator/validation-report.md`.
+- [ ] On an active emulator with stateful UI (unless Fast Path applies), Level 4 Probes 4A & 4B (`PID_AFTER != PID_BEFORE`) pass across every stateful screen, non-root route, and critical persistable state declared in Section 4 (recorded in Validation Report §3.3), or Level 4 is recorded as `SKIPPED (headless)` / `N/A`.
+- [ ] Structured validation report with SHA-tied verification table returned to `workflow-orchestrator` for persistence at `docs/features/<feature-id>/validator/validation-report.md`.
 ```

@@ -50,8 +50,8 @@ Always follow the **canonical order** of Kotlin modifiers to avoid lint warnings
 *   Trailing Commas: Always use trailing commas in multi-line parameter lists to reduce diff noise.
 
 ## 6. Documentation
-*   **Role Boundary in Multi-Agent Pipeline**: In the multi-agent workflow, authoring KDoc is owned **exclusively** by `workflow-documenter` (Stage 4) after independent validation acceptance. `workflow-implementer` (Stage 2) MUST NOT write KDoc comments (`/** ... */`) when generating or editing code, ensuring `workflow-documenter` can author them following validation.
-*   **KDoc Standards**: When authored by `workflow-documenter`, provide concise English KDoc for public APIs, classes, interfaces, and complex domain interactors.
+*   **Concise English KDoc**: Author concise (1–3 sentence) plain-English KDoc (`/** ... */`) inline during implementation strictly for `public` APIs (domain contracts, UseCases, ViewModels, root reusable composables) and non-trivial `internal` helpers carrying meaningful invariants. Keep KDoc in plain text by default (use `[Symbol]` references only when imported in the same file).
+*   **Zero-KDoc Zones**: Never add KDoc to `private` declarations, `*Primitives`/constant bags, plain DTOs, Room `@Entity`/`@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` functions, `*Test.kt` files, 1:1 delegating wrappers, or obvious `@param` tags (`modifier`, `text`, `color`, `onClick`, `content`, etc.).
 *   **Inline Comments**: Keep inline comments minimal and strictly in English, explaining only non-obvious operational logic.
 
 ## 7. Error Handling & Logic Flow

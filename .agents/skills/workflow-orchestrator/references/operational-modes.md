@@ -23,7 +23,7 @@ Executes the feature pipeline through all roles until locally accepted:
    - Detects local `feature/*` branches whose PRs are already merged and removes them (`git branch -D feature/<old-id>`).
 3. **Common Base SHA**: Fixes `base_sha = $(git rev-parse origin/<base_branch>)`. All concurrent worktrees branch from this exact commit.
 4. **GitHub Issue Sync**: Reuses existing issue or creates `[<feature-id>] <title>`.
-5. **Pipeline Execution**: Spawns hydrated worktree (`.worktrees/impl-<id>`) and runs the 5-stage loop (`workflow-planner -> workflow-implementer -> workflow-validator -> workflow-documenter -> Stage 5 local atomic commits`), honoring any `require_review_after` human checkpoints configured in `feature_list.json` (or requested via prompt) before proceeding to subsequent stages.
+5. **Pipeline Execution**: Spawns a single hydrated worktree (`.worktrees/impl-<id>`) and runs the sequential loop (`workflow-planner -> workflow-implementer -> workflow-validator -> Stage 4 local atomic commits`), honoring any `require_review_after` human checkpoints configured in `feature_list.json` (or requested via prompt) before proceeding to subsequent stages.
 6. **Issue Evidence & CI Delivery**: Updates the issue body with verification evidence. Automatically executes clean push `git push -u origin feature/<feature-id>` and opens the structured evidence PR targeting `base_branch` (`develop` by default) with `BypassSandbox: true` so that GitHub Actions CI runs immediately (if any `git push` or `gh` command fails in the sandbox, retry immediately with `BypassSandbox: true` before falling back to a manual browser URL). In sequential mode, **stay on `feature/<feature-id>`** after PR publication (Parallel Wave mode keeps the root workspace on `<base_branch>`). Merging is 100% human-owned.
 
 ### Mode: `publish` (publicar) — GitHub PR Delivery
@@ -38,7 +38,7 @@ Pushes validated commits and opens a Pull Request:
 Processes developer review comments on an open Pull Request across 1 or $N$ rounds without polluting the root workspace:
 1. **Target Check**: `feature/<feature-id>` exists and has an open PR targeting `base_branch` (`develop`).
 2. **Feedback Extraction**: Fetch reviews, inline diff comments, and PR conversation comments newer than the latest branch commit via `gh api` (self-authored `COMMENTED` reviews count).
-3. **Repair Round (No Planner)**: Persist `## PR Review Round #N` in `pr-review.md`, rehydrate the implementer worktree, run `Implementer -> Validator -> Documenter`, push the delta, and restore `accepted`. Contract changes to `spec.md` are escalated, never applied.
+3. **Repair Round (No Planner)**: Persist `## PR Review Round #N` in `pr-review.md`, rehydrate `.worktrees/impl-<id>`, run `Implementer -> Validator` (with Fast Path when eligible), consolidate, push the delta, and restore `accepted`. Contract changes to `spec.md` are escalated, never applied.
 
 Full procedure, `gh api` endpoints, and the self-authored PR rule: **[PR Review Loop](pr-review-loop.md)**.
 
