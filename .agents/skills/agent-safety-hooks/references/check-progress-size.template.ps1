@@ -300,8 +300,11 @@ if ([string]::IsNullOrWhiteSpace($rawInput)) {
 
 $payload = $null
 try {
+    if (-not $rawInput.TrimStart().StartsWith("{")) {
+        throw "Hook payload must be a JSON object."
+    }
     $payload = ConvertFrom-Json $rawInput
-    if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType]) {
+    if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType] -or $payload -is [System.Array]) {
         throw "Hook payload must be a JSON object."
     }
 } catch {

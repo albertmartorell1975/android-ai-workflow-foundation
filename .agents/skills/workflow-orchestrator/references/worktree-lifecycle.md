@@ -108,7 +108,7 @@ Immediately after `workflow-validator` returns:
   - Re-invoke `workflow-implementer` directly inside the existing `.worktrees/impl-<feature-id>` with the Repair Brief (preserving warm Gradle cache).
 - **Verdict `REVISE` (`repair_attempts == MAX_REPAIR_ATTEMPTS` -> `needs_human_review`)**:
   - Preserve `.worktrees/impl-<feature-id>` intact while awaiting user direction across the 4 decision pathways:
-    1. **Override**: Commit any manual user edits inside `.worktrees/impl-<feature-id>` to `wt/impl-<feature-id>`, record an explicit `Human Override` section in `validation-report.md` (separating the human authorization and unvalidated manual delta from prior `VALIDATED_SHA` checks — never attributing old verification evidence to unvalidated edits), and proceed to Step D (Consolidation).
+    1. **Override**: Commit any manual user edits inside `.worktrees/impl-<feature-id>` to `wt/impl-<feature-id>`, capture `OVERRIDE_SHA = git -C .worktrees/impl-<feature-id> rev-parse HEAD`, record an explicit `Human Override` section in `validation-report.md` (separating `OVERRIDE_SHA`, the human authorization, and the unvalidated manual delta from prior `VALIDATED_SHA` checks — never attributing old verification evidence to unvalidated edits), and proceed to Step D (Consolidation).
     2. **Human Hint**: Reset `repair_attempts = 1` and re-invoke `workflow-implementer` inside `.worktrees/impl-<feature-id>` with the user's hint.
     3. **Re-plan**: Remove `.worktrees/impl-<feature-id>`, delete `wt/impl-<feature-id>`, and return to Stage 1 (`workflow-planner`) to revise `spec.md`.
     4. **Cancel**: Remove `.worktrees/impl-<feature-id>`, delete `wt/impl-<feature-id>`, and leave status as `needs_human_review`.
@@ -138,12 +138,17 @@ Once `workflow-validator` returns `ACCEPT` (or explicit `Human Override` is reco
    git worktree remove .worktrees/impl-<feature-id> --force
    # Remove empty .worktrees/ parent folder when no other worktrees exist
    ```
-3. Bring changes onto `feature/<feature-id>` (`git merge --squash wt/impl-<feature-id>` + `git reset`), create the atomic code/test layer commits via `git-governance`, and verify code-tree parity against `VALIDATED_SHA` before deleting `wt/impl-<feature-id>`:
+3. Bring changes onto `feature/<feature-id>` (`git merge --squash wt/impl-<feature-id>` + `git reset`), create the atomic code/test layer commits via `git-governance`, and verify code-tree parity before deleting `wt/impl-<feature-id>` (comparing against `VALIDATED_SHA` on normal `ACCEPT`, or against `OVERRIDE_SHA` when an explicit `Human Override` was recorded):
    ```bash
-   git diff --quiet <VALIDATED_SHA> HEAD -- ':!PROGRESS.md' ':!feature_list.json' ':!docs/'
+   # Use EXPECTED_SHA=VALIDATED_SHA for ACCEPT, or EXPECTED_SHA=OVERRIDE_SHA for explicit Human Override
+   git diff --quiet <EXPECTED_SHA> HEAD -- ':!PROGRESS.md' ':!feature_list.json' ':!docs/' || {
+     echo "ERROR: Consolidated code tree diverges from <EXPECTED_SHA> — aborting consolidation."
+     exit 1
+   }
    PUBLISHED_CODE_SHA=$(git rev-parse --short HEAD)
    ```
-   Then mark `[x]` completed items in `spec.md`, record `PUBLISHED_CODE_SHA` (alongside origin `VALIDATED_SHA`) in `validation-report.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `feature_list.json` (`status: "accepted"`, `last_verified_sha: "<PUBLISHED_CODE_SHA>"` — omitted or marked `override` if Human Override had unvalidated edits), update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and commit the docs/harness layer atomically.
+   - **If parity fails without `Human Override`**: **HALT immediately** — do NOT mark `status: "accepted"` or update `last_verified_sha`; re-run `workflow-validator` on the consolidated code before continuing.
+   - **If parity passes**: mark `[x]` completed items in `spec.md`, record `PUBLISHED_CODE_SHA` (alongside origin `VALIDATED_SHA`, or `OVERRIDE_SHA` + unvalidated delta disclosure on `Human Override`) in `validation-report.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `feature_list.json` (`status: "accepted"`, `last_verified_sha: "<PUBLISHED_CODE_SHA>"` — or `null` when `Human Override` introduced unvalidated code), update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and commit the docs/harness layer atomically.
 4. If build files (`libs.versions.toml`, `*.gradle.kts`) were modified, run `./gradlew prepareKotlinBuildScriptModel --build-cache`.
 5. Delete the temporary branch: `git branch -D wt/impl-<feature-id>`.
 

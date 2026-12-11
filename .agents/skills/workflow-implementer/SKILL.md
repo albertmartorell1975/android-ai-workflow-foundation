@@ -78,7 +78,7 @@ Before finalizing your worktree checkpoint:
 
 ### Step 4: Commit Worktree Checkpoint (`wt/impl-<feature-id>`)
 1. Confirm `git status` touches ONLY code, tests, and visual/schema assets justified by `spec.md` / `pr-review.md` (zero edits to `PROGRESS.md`, `feature_list.json`, `AGENTS.md`, `CONSTRAINTS.md`, or `.agents/`). Hydrated local files (`local.properties`, `.env`, etc.) are git-ignored and must never be staged.
-2. Stage and commit your changes to `wt/impl-<feature-id>` so the worktree is clean (`git status --porcelain` empty), then record the resulting committed `HEAD` SHA (`git rev-parse --short HEAD`) — optionally re-running `static-audit.mjs` on the clean committed `HEAD` so `HEAD_SHA` matches the reported commit.
+2. Stage and commit your changes to `wt/impl-<feature-id>` so the worktree is clean (`git status --porcelain` empty), then **re-run `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>` on the committed `HEAD`** (ensuring newly added files are audited and `HEAD_SHA` matches `git rev-parse --short HEAD`) before reporting self-verification as passing.
 
 ---
 

@@ -404,7 +404,7 @@ function main() {
     let payload;
     try {
       payload = JSON.parse(rawInput);
-      if (payload === null || typeof payload !== "object") {
+      if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
         throw new Error("Hook payload must be a JSON object.");
       }
     } catch (_err) {

@@ -238,6 +238,17 @@ describe("v3.0 Size Guard Hooks (check-progress-size & check-agents-size)", () =
       }
     );
     assertDenied("claude", denyRes, "ps1 check-progress-size deny");
+
+    const arrayRes = spawnSync(
+      psBin,
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psProgress],
+      {
+        input: "[{}]",
+        encoding: "utf8",
+        cwd: agentsCwd
+      }
+    );
+    assertDenied("claude", arrayRes, "ps1 check-progress-size denies single-element JSON array", 2);
   });
 
   test("size guard hooks resist ReDoS backtracking, ignore post-commit -C, and inspect staged git index blobs", () => {
@@ -249,6 +260,10 @@ describe("v3.0 Size Guard Hooks (check-progress-size & check-agents-size)", () =
       const elapsedMs = Date.now() - startMs;
       assertAllowed("antigravity", res, `45 short flags non-commit (${path.basename(hookPath)})`);
       assert.ok(elapsedMs < 2000, `Expected linear runtime < 2000ms, got ${elapsedMs}ms`);
+
+      // JSON arrays must fail closed as non-object payloads
+      assertDenied("antigravity", runHook(hookPath, "[]", agentsCwd), `empty JSON array (${path.basename(hookPath)})`);
+      assertDenied("antigravity", runHook(hookPath, "[{}]", agentsCwd), `single-object JSON array (${path.basename(hookPath)})`);
     }
 
     // Real git repo: staged index vs working tree divergence + git commit -C HEAD

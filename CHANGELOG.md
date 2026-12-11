@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.0.2] - 2026-12-11
+
+Follow-up hardening patch completing `v3.0.1` review convergence.
+
+### Fixed
+* **Strict JSON-Object Root Validation (`check-agents-size` & `check-progress-size` JS + PS1):** Rejected JSON array payloads (`[]`, `[{}]`) before command extraction (including PowerShell single-element array unwrapping).
+* **Fail-Fast Parity Guard & `Human Override` Alignment (`worktree-lifecycle.md`, `human-checkpoints.md`):** Added explicit non-zero abort on post-squash parity mismatch, separated `OVERRIDE_SHA` parity comparison for explicit `Human Override` paths, and required APK rebuild before Level 4 re-validation after manual checkpoint edits.
+* **Mandatory Post-Commit `static-audit.mjs` (`workflow-implementer`):** Required running `static-audit.mjs` on the committed `HEAD` so newly added Kotlin files are always audited and `HEAD_SHA` matches the reported checkpoint.
+
+---
+
 ## [3.0.1] - 2026-12-11
 
 Hardening patch release addressing hook parser scalability, staged-commit accuracy, and single-worktree audit traceability.

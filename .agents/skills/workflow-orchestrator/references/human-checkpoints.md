@@ -23,7 +23,7 @@ When a checkpointed stage completes, pause, show the stage summary with clickabl
 
 1. **`[Approve & Proceed]`** — continue to the next stage.
 2. **`[Human Guidance / Hint]`** — re-run the stage or pass guidance to the next one.
-3. **`[Manual Worktree Edits]`** — the developer edits/tests in the active worktree, then signals resume. *(If invoked at a `"validator"` checkpoint after `ACCEPT`, the orchestrator MUST re-verify `HEAD == VALIDATED_SHA` and clean status before consolidation; any new code edits invalidate the prior `VALIDATED_SHA` and trigger re-validation before merging.)*
+3. **`[Manual Worktree Edits]`** — the developer edits/tests in the active worktree, then signals resume. *(If invoked at a `"validator"` checkpoint after `ACCEPT`, the orchestrator MUST re-verify `HEAD == VALIDATED_SHA` and clean status before consolidation; any new code edits invalidate the prior `VALIDATED_SHA`, require rebuilding the APK before Level 4 if `UI Involved: yes`, and trigger re-validation before merging.)*
 4. **`[Abort / Defer]`** — suspend the feature, preserving worktree state.
 
 ---
@@ -32,7 +32,7 @@ When a checkpointed stage completes, pause, show the stage summary with clickabl
 
 The Implementer ⇄ Validator repair loop is bounded by `MAX_REPAIR_ATTEMPTS = 2`. If still unresolved, stop autonomous looping, preserve `.worktrees/impl-<feature-id>`, set status to `needs_human_review`, and offer:
 
-1. **Override** — commit manual edits, record an explicit `Human Override` entry in `validation-report.md` distinguishing human authorization and unvalidated manual edits from prior `VALIDATED_SHA` evidence (never attributing old verification evidence to unvalidated changes), and proceed to Stage 4 Consolidation.
+1. **Override** — commit manual edits as `OVERRIDE_SHA`, record an explicit `Human Override` entry in `validation-report.md` distinguishing `OVERRIDE_SHA`, human authorization, and unvalidated manual edits from prior `VALIDATED_SHA` evidence (never attributing old verification evidence to unvalidated changes), and proceed to Stage 4 Consolidation (verifying parity against `OVERRIDE_SHA`).
 2. **Human Hint** — reset `repair_attempts = 1` and re-run the Implementer with the hint.
 3. **Re-plan** — discard the implementer worktree and return to Stage 1 (`workflow-planner`).
 4. **Cancel** — discard the implementer worktree and keep `needs_human_review`.
