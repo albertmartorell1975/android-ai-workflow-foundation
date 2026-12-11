@@ -276,7 +276,7 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       { cwd: "/repo/.worktrees/impl-auth", target: "CONSTRAINTS.md" },
       { cwd: "/repo/.worktrees/impl-auth", target: ".agents/hooks/block-rm-rf.js" },
       { cwd: "/repo/.worktrees/val-auth", target: ".claude/settings.json" },
-      { cwd: "/repo/.worktrees/doc-auth", target: ".cursor/hooks.json" },
+      { cwd: "/repo/.worktrees/wt-auth", target: ".cursor/hooks.json" },
       { cwd: "/repo/.worktrees/impl-auth", target: ".github/workflows/gate.yml" },
       { cwd: "C:\\repo\\.worktrees\\impl-auth", target: "..\\..\\AGENTS.md" },
       { cwd: "C:\\repo\\.worktrees\\impl-auth", target: "c:/repo/CONSTRAINTS.md" },
@@ -859,6 +859,10 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
       "Claude Bash|PowerShell must wire protect-harness-files.js"
     );
     assert.ok(
+      claudeShell.hooks.some((h) => h.args?.some((a) => a.includes("check-progress-size.js"))),
+      "Claude Bash|PowerShell must wire check-progress-size.js"
+    );
+    assert.ok(
       claudeWrite.hooks.some((h) => h.args?.some((a) => a.includes("protect-harness-files.js"))),
       "Claude Write|Edit|MultiEdit must wire protect-harness-files.js"
     );
@@ -875,6 +879,7 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
       (m) => m.matcher === "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
     );
     assert.ok(geminiRun?.hooks.some((h) => h.command.includes("protect-harness-files.js")));
+    assert.ok(geminiRun?.hooks.some((h) => h.command.includes("check-progress-size.js")));
     assert.ok(geminiWrite?.hooks.some((h) => h.command.includes("protect-harness-files.js")));
 
     const cursorHooks = JSON.parse(
@@ -885,6 +890,7 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
     );
     assert.ok(cursorHooks.hooks.beforeShellExecution.every((h) => h.failClosed === true));
     assert.ok(cursorHooks.hooks.beforeShellExecution.some((h) => h.command.includes("protect-harness-files.js")));
+    assert.ok(cursorHooks.hooks.beforeShellExecution.some((h) => h.command.includes("check-progress-size.js")));
     const cursorWrite = cursorHooks.hooks.preToolUse.find((h) => h.matcher === "Write|StrReplace|Delete");
     assert.ok(cursorWrite, "Cursor preToolUse Write|StrReplace|Delete matcher missing");
     assert.equal(cursorWrite.failClosed, true);
@@ -979,29 +985,30 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
     assert.ok(secretsSection.includes("fetch-depth: 0"), "secrets-scan job must use fetch-depth: 0");
   });
 
-  test("Claude subagent templates set disallowedTools on Validator and Documenter while keeping Planner untouched", () => {
+  test("Claude subagent templates configure 3 subagents, set disallowedTools on Validator, omit isolation: worktree, and keep Planner untouched", () => {
     const claudeMd = fs.readFileSync(
       path.join(REPO_ROOT, ".agents/skills/workflow-initializer/references/subagents/claude.md"),
       "utf8"
     );
 
     const plannerBlock = claudeMd.match(/## 1\. `\.claude\/agents\/workflow-planner\.md`[\s\S]*?```markdown\r?\n([\s\S]*?)```/);
+    const implementerBlock = claudeMd.match(/## 2\. `\.claude\/agents\/workflow-implementer\.md`[\s\S]*?```markdown\r?\n([\s\S]*?)```/);
     const validatorBlock = claudeMd.match(/## 3\. `\.claude\/agents\/workflow-validator\.md`[\s\S]*?```markdown\r?\n([\s\S]*?)```/);
-    const documenterBlock = claudeMd.match(/## 4\. `\.claude\/agents\/workflow-documenter\.md`[\s\S]*?```markdown\r?\n([\s\S]*?)```/);
 
-    assert.ok(plannerBlock && validatorBlock && documenterBlock);
+    assert.ok(plannerBlock && implementerBlock && validatorBlock);
+    assert.ok(!claudeMd.includes("workflow-documenter"), "workflow-documenter must be retired from Claude subagent templates");
     assert.ok(!plannerBlock[1].includes("disallowedTools:"), "workflow-planner must remain untouched");
+    assert.ok(!implementerBlock[1].includes("isolation: worktree"), "workflow-implementer must reuse Orchestrator-hydrated worktree");
+    assert.ok(!validatorBlock[1].includes("isolation: worktree"), "workflow-validator must reuse Orchestrator-hydrated worktree");
 
     assert.match(validatorBlock[1], /disallowedTools:\r?\n  - Write\r?\n  - Edit\r?\n  - WebFetch\r?\n  - WebSearch/);
-    assert.match(documenterBlock[1], /disallowedTools:\r?\n  - Write\r?\n  - WebFetch\r?\n  - WebSearch/);
-    assert.ok(!documenterBlock[1].includes("  - Edit"), "workflow-documenter needs Edit for KDoc updates");
 
     const gitignore = fs.readFileSync(path.join(REPO_ROOT, ".gitignore"), "utf8");
     assert.match(gitignore, /^\.worktrees\/$/m, ".gitignore must ignore .worktrees/");
   });
 
-  test("internal relative Markdown links in README.md, docs/overview.md, docs/security.md, and .agents/skills/README.md resolve", () => {
-    const docs = ["README.md", "docs/overview.md", "docs/security.md", ".agents/skills/README.md"];
+  test("internal relative Markdown links in README.md, CHANGELOG.md, docs/overview.md, docs/security.md, and .agents/skills/README.md resolve", () => {
+    const docs = ["README.md", "CHANGELOG.md", "docs/overview.md", "docs/security.md", ".agents/skills/README.md"];
     const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
 
     for (const relDoc of docs) {
@@ -1062,20 +1069,19 @@ describe("Level 4: Real Git Worktree Stage 5 Protected-Path Consolidation Guard"
       git(["commit", "-m", "chore: initial baseline"]);
       git(["checkout", "-b", "feature/demo"]);
 
-      const docWorktree = path.join(tmpRepo, ".worktrees/doc-demo");
-      git(["worktree", "add", "-B", "wt/doc-demo", docWorktree, "feature/demo"]);
+      const implWorktree = path.join(tmpRepo, ".worktrees/impl-demo");
+      git(["worktree", "add", "-B", "wt/impl-demo", implWorktree, "feature/demo"]);
 
-      // 1. Clean changes: app/Main.kt and PROGRESS.md
-      fs.writeFileSync(path.join(docWorktree, "app/Main.kt"), "/** Main entry. */\nfun main() {}\n");
-      fs.writeFileSync(path.join(docWorktree, "PROGRESS.md"), "# Progress\n- Updated\n");
-      git(["add", "app/Main.kt", "PROGRESS.md"], docWorktree);
-      git(["commit", "-m", "docs(kdoc): add clean kdoc"], docWorktree);
+      // 1. Clean changes: app/Main.kt with inline concise KDoc
+      fs.writeFileSync(path.join(implWorktree, "app/Main.kt"), "/** Main entry. */\nfun main() {}\n");
+      git(["add", "app/Main.kt"], implWorktree);
+      git(["commit", "-m", "feat(app): add main entry with kdoc"], implWorktree);
 
-      const cleanDiff = git(["diff", "--name-only", "feature/demo..wt/doc-demo"])
+      const cleanDiff = git(["diff", "--name-only", "feature/demo..wt/impl-demo"])
         .split(/\r?\n/)
         .filter(Boolean);
       const cleanViolations = cleanDiff.filter(isProtectedConsolidationPath);
-      assert.deepEqual(cleanViolations, [], "Clean doc worktree must have zero protected-path violations");
+      assert.deepEqual(cleanViolations, [], "Clean impl worktree must have zero protected-path violations");
 
       // 2. Protected-path violation tests
       const protectedTargets = [
@@ -1088,7 +1094,7 @@ describe("Level 4: Real Git Worktree Stage 5 Protected-Path Consolidation Guard"
       ];
 
       for (const target of protectedTargets) {
-        const branch = `wt/doc-bad-${target.replace(/[^a-z0-9]/gi, "-")}`;
+        const branch = `wt/impl-bad-${target.replace(/[^a-z0-9]/gi, "-")}`;
         const badWt = path.join(tmpRepo, `.worktrees/bad-${target.replace(/[^a-z0-9]/gi, "-")}`);
         git(["worktree", "add", "-B", branch, badWt, "feature/demo"]);
         fs.appendFileSync(path.join(badWt, target), "\n# tampered\n");
@@ -1107,7 +1113,7 @@ describe("Level 4: Real Git Worktree Stage 5 Protected-Path Consolidation Guard"
         git(["worktree", "remove", badWt, "--force"]);
       }
 
-      git(["worktree", "remove", docWorktree, "--force"]);
+      git(["worktree", "remove", implWorktree, "--force"]);
     } finally {
       if (fs.existsSync(tmpRepo)) {
         fs.rmSync(tmpRepo, { recursive: true, force: true });
