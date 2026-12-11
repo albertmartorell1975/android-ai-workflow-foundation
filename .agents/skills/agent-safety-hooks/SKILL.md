@@ -32,7 +32,8 @@ Following each provider's official specification (such as [Claude Code Hook Loca
 | AI Provider | Hook Configuration File | Hook Script Locations | Event / Matcher |
 | :--- | :--- | :--- | :--- |
 | **Claude Code** | `.claude/settings.json` | `.claude/hooks/block-rm-rf.js`<br>`.claude/hooks/protect-harness-files.js`<br>`.claude/hooks/check-agents-size.js`<br>`.claude/hooks/check-progress-size.js` | `PreToolUse` (`Bash\|PowerShell`, `Write\|Edit\|MultiEdit`) |
-| **Gemini / Antigravity (Default)** | `.agents/hooks.json` | `.agents/hooks/block-rm-rf.js`<br>`.agents/hooks/protect-harness-files.js`<br>`.agents/hooks/check-agents-size.js`<br>`.agents/hooks/check-progress-size.js` | `PreToolUse` (`run_command`, `write_file\|edit_file\|write_to_file\|replace_file_content\|multi_replace_file_content`) |
+| **Antigravity (Default)** | `.agents/hooks.json` | `.agents/hooks/block-rm-rf.js`<br>`.agents/hooks/protect-harness-files.js`<br>`.agents/hooks/check-agents-size.js`<br>`.agents/hooks/check-progress-size.js` | `PreToolUse` (`run_command`, `write_file\|edit_file\|write_to_file\|replace_file_content\|multi_replace_file_content`) |
+| **Gemini CLI** | `.gemini/settings.json` | `.agents/hooks/block-rm-rf.js`<br>`.agents/hooks/protect-harness-files.js`<br>`.agents/hooks/check-agents-size.js`<br>`.agents/hooks/check-progress-size.js` | `BeforeTool` (`run_shell_command`, `write_file\|replace`) |
 | **Cursor** | `.cursor/hooks.json` | `.cursor/hooks/block-rm-rf.js`<br>`.cursor/hooks/protect-harness-files.js`<br>`.cursor/hooks/check-agents-size.js`<br>`.cursor/hooks/check-progress-size.js` | `beforeShellExecution` (`failClosed: true`), `preToolUse` (`Write\|StrReplace\|Delete`, `failClosed: true`) |
 
 > [!IMPORTANT]
@@ -54,7 +55,7 @@ Because `npx skills add` only distributes directories inside `.agents/skills/`, 
 * **PROGRESS.md Size Guard Hook Template (Node.js)**: `.agents/skills/agent-safety-hooks/references/check-progress-size.template.js`
 * **PROGRESS.md Size Guard Hook Template (PowerShell)**: `.agents/skills/agent-safety-hooks/references/check-progress-size.template.ps1`
 * **Claude Code Config Template**: `.agents/skills/agent-safety-hooks/references/claude_hooks.template.json`
-* **Gemini / Antigravity Config Template**: `.agents/skills/agent-safety-hooks/references/gemini_hooks.template.json`
+* **Antigravity Config Template**: `.agents/skills/agent-safety-hooks/references/gemini_hooks.template.json` *(For Gemini CLI, register the same 4 `.agents/hooks/*.js` scripts under `.gemini/settings.json` using `BeforeTool` with `run_shell_command` and `write_file|replace`.)*
 * **Cursor Config Template**: `.agents/skills/agent-safety-hooks/references/cursor_hooks.template.json`
 
 ---

@@ -239,6 +239,77 @@ describe("v3.0 Size Guard Hooks (check-progress-size & check-agents-size)", () =
     );
     assertDenied("claude", denyRes, "ps1 check-progress-size deny");
   });
+
+  test("size guard hooks resist ReDoS backtracking, ignore post-commit -C, and inspect staged git index blobs", () => {
+    const manyFlagsCmd = `git ${Array.from({ length: 45 }, () => "-p").join(" ")} status`;
+
+    for (const hookPath of [hooks.antigravity.agentsHook, hooks.antigravity.progressHook]) {
+      const startMs = Date.now();
+      const res = runHook(hookPath, makeShellPayload("antigravity", manyFlagsCmd, tmpRoot), agentsCwd);
+      const elapsedMs = Date.now() - startMs;
+      assertAllowed("antigravity", res, `45 short flags non-commit (${path.basename(hookPath)})`);
+      assert.ok(elapsedMs < 2000, `Expected linear runtime < 2000ms, got ${elapsedMs}ms`);
+    }
+
+    // Real git repo: staged index vs working tree divergence + git commit -C HEAD
+    const gitRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-staged-hook-"));
+    const git = (args) =>
+      execFileSync("git", args, {
+        cwd: gitRepo,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      }).trim();
+
+    try {
+      git(["init", "-b", "main"]);
+      git(["config", "user.email", "test@foundation.local"]);
+      git(["config", "user.name", "Foundation Test"]);
+
+      const okProgress = Array.from({ length: 20 }, (_, i) => `- item ${i + 1}`).join("\n") + "\n";
+      const bloatedProgress = Array.from({ length: 90 }, (_, i) => `- line ${i + 1}`).join("\n") + "\n";
+
+      // Stage bloated PROGRESS.md, then shrink working tree without re-staging -> must DENY `git commit`
+      fs.writeFileSync(path.join(gitRepo, "PROGRESS.md"), bloatedProgress, "utf8");
+      git(["add", "PROGRESS.md"]);
+      fs.writeFileSync(path.join(gitRepo, "PROGRESS.md"), okProgress, "utf8");
+
+      const denyStaged = runHook(
+        hooks.antigravity.progressHook,
+        makeShellPayload("antigravity", 'git commit -m "chore: staged bloated"', gitRepo),
+        agentsCwd
+      );
+      assertDenied("antigravity", denyStaged, "staged bloated PROGRESS.md despite compact working tree");
+
+      // Stage compact PROGRESS.md, then bloat working tree without staging -> ALLOW `git commit`, DENY `git commit -am`
+      fs.writeFileSync(path.join(gitRepo, "PROGRESS.md"), okProgress, "utf8");
+      git(["add", "PROGRESS.md"]);
+      fs.writeFileSync(path.join(gitRepo, "PROGRESS.md"), bloatedProgress, "utf8");
+
+      const allowCompactStaged = runHook(
+        hooks.antigravity.progressHook,
+        makeShellPayload("antigravity", 'git commit -m "chore: staged ok"', gitRepo),
+        agentsCwd
+      );
+      assertAllowed("antigravity", allowCompactStaged, "staged compact PROGRESS.md despite bloated unstaged working tree");
+
+      const denyCommitAll = runHook(
+        hooks.antigravity.progressHook,
+        makeShellPayload("antigravity", 'git commit -am "chore: commit all"', gitRepo),
+        agentsCwd
+      );
+      assertDenied("antigravity", denyCommitAll, "git commit -am reads bloated working tree PROGRESS.md");
+
+      // Post-commit `-C HEAD` must NOT be misread as repo directory `-C <dir>`
+      const allowReuseMsg = runHook(
+        hooks.antigravity.progressHook,
+        makeShellPayload("antigravity", "git commit -C HEAD --no-edit", gitRepo),
+        agentsCwd
+      );
+      assertAllowed("antigravity", allowReuseMsg, "git commit -C HEAD resolves repo cwd, not literal HEAD dir");
+    } finally {
+      fs.rmSync(gitRepo, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("v3.0 Deterministic static-audit.mjs Matrix", () => {
