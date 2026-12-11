@@ -36,24 +36,27 @@ git worktree add -B wt/impl-<feature-id> .worktrees/impl-<feature-id> feature/<f
 ```
 
 ### 🛡 Android Environment Hydration (Done Once Per Feature Worktree)
-Git worktrees only check out tracked files. Immediately after creating `.worktrees/impl-<feature-id>`, hydrate git-ignored local Android files from the repository root:
+Git worktrees only check out tracked files. Immediately after creating `.worktrees/impl-<feature-id>`, hydrate git-ignored local Android files from the repository root (guarding each copy with `git check-ignore -q` so an unignored local file never dirties `git status --porcelain`):
 ```bash
 # Bash / macOS / Linux
-cp -n local.properties .worktrees/impl-<feature-id>/ 2>/dev/null || true
-cp -n .env .worktrees/impl-<feature-id>/ 2>/dev/null || true
-cp -n keystore.properties .worktrees/impl-<feature-id>/ 2>/dev/null || true
-if [ -f app/google-services.json ]; then
+for f in local.properties .env keystore.properties; do
+  if [ -f "$f" ] && git check-ignore -q "$f"; then cp -n "$f" .worktrees/impl-<feature-id>/; fi
+done
+if [ -f app/google-services.json ] && git check-ignore -q app/google-services.json; then
   mkdir -p .worktrees/impl-<feature-id>/app
-  cp -n app/google-services.json .worktrees/impl-<feature-id>/app/ 2>/dev/null || true
+  cp -n app/google-services.json .worktrees/impl-<feature-id>/app/
 fi
 
 # PowerShell / Windows
-if (Test-Path "local.properties") { Copy-Item "local.properties" ".worktrees/impl-<feature-id>/" -Force }
-if (Test-Path ".env") { Copy-Item ".env" ".worktrees/impl-<feature-id>/" -Force }
-if (Test-Path "keystore.properties") { Copy-Item "keystore.properties" ".worktrees/impl-<feature-id>/" -Force }
+foreach ($f in @("local.properties", ".env", "keystore.properties")) {
+  if (Test-Path $f) { git check-ignore -q $f; if ($LASTEXITCODE -eq 0) { Copy-Item $f ".worktrees/impl-<feature-id>/" -Force } }
+}
 if (Test-Path "app/google-services.json") {
-  New-Item -ItemType Directory -Path ".worktrees/impl-<feature-id>/app" -Force | Out-Null
-  Copy-Item "app/google-services.json" ".worktrees/impl-<feature-id>/app/" -Force
+  git check-ignore -q "app/google-services.json"
+  if ($LASTEXITCODE -eq 0) {
+    New-Item -ItemType Directory -Path ".worktrees/impl-<feature-id>/app" -Force | Out-Null
+    Copy-Item "app/google-services.json" ".worktrees/impl-<feature-id>/app/" -Force
+  }
 }
 ```
 * Inside `.worktrees/impl-<feature-id>`, `workflow-implementer` writes code, concise English KDoc, and pure JVM tests, runs `static-audit.mjs` + `@compiler`, and commits strictly code/tests/assets to `wt/impl-<feature-id>` (never editing `PROGRESS.md` or `feature_list.json`).
@@ -92,7 +95,7 @@ Immediately after `workflow-validator` returns:
    git -C .worktrees/impl-<feature-id> status --porcelain
    git -C .worktrees/impl-<feature-id> rev-parse HEAD
    ```
-   If `status` is non-empty or `HEAD != VALIDATED_SHA`, discard unintended Validator mutations (`git -C .worktrees/impl-<feature-id> checkout -- .`) and flag the read-only breach before proceeding.
+   If `status` is non-empty or `HEAD != VALIDATED_SHA`, **HALT immediately** (do **NOT** proceed to `ACCEPT` or Step D Consolidation; note that `git checkout -- .` cannot undo an unintended commit). Restore the worktree strictly to `VALIDATED_SHA` (or re-run validation on the intended commit) and escalate the read-only integrity breach to the developer before continuing.
 2. If an emulator was used, reset hygiene and **leave the emulator open**:
    ```bash
    node .agents/skills/workflow-validator/scripts/run-probe.mjs --reset-only --device=<EMULATOR_SERIAL>
@@ -105,7 +108,7 @@ Immediately after `workflow-validator` returns:
   - Re-invoke `workflow-implementer` directly inside the existing `.worktrees/impl-<feature-id>` with the Repair Brief (preserving warm Gradle cache).
 - **Verdict `REVISE` (`repair_attempts == MAX_REPAIR_ATTEMPTS` -> `needs_human_review`)**:
   - Preserve `.worktrees/impl-<feature-id>` intact while awaiting user direction across the 4 decision pathways:
-    1. **Override**: Commit any manual user edits inside `.worktrees/impl-<feature-id>` to `wt/impl-<feature-id>` and proceed directly to Step D (Consolidation).
+    1. **Override**: Commit any manual user edits inside `.worktrees/impl-<feature-id>` to `wt/impl-<feature-id>`, record an explicit `Human Override` section in `validation-report.md` (separating the human authorization and unvalidated manual delta from prior `VALIDATED_SHA` checks — never attributing old verification evidence to unvalidated edits), and proceed to Step D (Consolidation).
     2. **Human Hint**: Reset `repair_attempts = 1` and re-invoke `workflow-implementer` inside `.worktrees/impl-<feature-id>` with the user's hint.
     3. **Re-plan**: Remove `.worktrees/impl-<feature-id>`, delete `wt/impl-<feature-id>`, and return to Stage 1 (`workflow-planner`) to revise `spec.md`.
     4. **Cancel**: Remove `.worktrees/impl-<feature-id>`, delete `wt/impl-<feature-id>`, and leave status as `needs_human_review`.
@@ -114,9 +117,10 @@ Immediately after `workflow-validator` returns:
 ---
 
 ## 4. Step D: Consolidation & Worktree Cleanup (Orchestrator)
-Once `workflow-validator` returns `ACCEPT`:
-1. **Protected-Path Consolidation Diff Guard (MANDATORY BEFORE MERGE)**:
-   Before merging `wt/impl-<feature-id>` or removing the worktree, inspect every path modified by the subagent branch:
+Once `workflow-validator` returns `ACCEPT` (or explicit `Human Override` is recorded):
+1. **Pre-Consolidation `VALIDATED_SHA` Parity & Protected-Path Diff Guard (MANDATORY BEFORE MERGE)**:
+   - Unless an explicit `Human Override` was recorded, verify `.worktrees/impl-<feature-id>` is still clean and `git -C .worktrees/impl-<feature-id> rev-parse HEAD == VALIDATED_SHA`. If the worktree or `HEAD` changed (e.g. via `[Manual Worktree Edits]` at a `"validator"` checkpoint), **do NOT consolidate** — re-run `workflow-validator` on the updated `HEAD` first.
+   - Before merging `wt/impl-<feature-id>` or removing the worktree, inspect every path modified by the subagent branch:
    ```bash
    git diff --name-only feature/<feature-id>..wt/impl-<feature-id>
    ```
@@ -134,7 +138,12 @@ Once `workflow-validator` returns `ACCEPT`:
    git worktree remove .worktrees/impl-<feature-id> --force
    # Remove empty .worktrees/ parent folder when no other worktrees exist
    ```
-3. Bring changes onto `feature/<feature-id>` (`git merge --squash wt/impl-<feature-id>` + `git reset`), mark `[x]` completed items in `spec.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `feature_list.json` (`status: "accepted"`, `last_verified_sha`), update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and create atomic layer commits via `git-governance`.
+3. Bring changes onto `feature/<feature-id>` (`git merge --squash wt/impl-<feature-id>` + `git reset`), create the atomic code/test layer commits via `git-governance`, and verify code-tree parity against `VALIDATED_SHA` before deleting `wt/impl-<feature-id>`:
+   ```bash
+   git diff --quiet <VALIDATED_SHA> HEAD -- ':!PROGRESS.md' ':!feature_list.json' ':!docs/'
+   PUBLISHED_CODE_SHA=$(git rev-parse --short HEAD)
+   ```
+   Then mark `[x]` completed items in `spec.md`, record `PUBLISHED_CODE_SHA` (alongside origin `VALIDATED_SHA`) in `validation-report.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `feature_list.json` (`status: "accepted"`, `last_verified_sha: "<PUBLISHED_CODE_SHA>"` — omitted or marked `override` if Human Override had unvalidated edits), update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and commit the docs/harness layer atomically.
 4. If build files (`libs.versions.toml`, `*.gradle.kts`) were modified, run `./gradlew prepareKotlinBuildScriptModel --build-cache`.
 5. Delete the temporary branch: `git branch -D wt/impl-<feature-id>`.
 
@@ -153,7 +162,7 @@ When the developer conducts code review on an open PR (across 1 or $N$ review ro
    Hydrate local files (`local.properties`, `.env`, `keystore.properties`, `app/google-services.json`).
 3. **Subagent Execution Chain**:
    - 🟡 **Implementer**: Applies fixes from `pr-review.md` (`PR Review Round #N`), keeps KDoc synchronized, runs `static-audit.mjs` + `@compiler`, and commits to `wt/impl-<feature-id>`.
-   - 🟢 **Validator**: Audits read-only inside the same `.worktrees/impl-<feature-id>` (with pre/post `git status` + `HEAD SHA` integrity guard; **Fast Path** automatically enabled when the Round `#N` delta touches no navigation/routes, persistable state, Room migrations, or visual UI layout). Bounded repair loop applies (`MAX_REPAIR_ATTEMPTS = 2`).
+   - 🟢 **Validator**: Audits read-only inside the same `.worktrees/impl-<feature-id>` (with pre/post `git status` + `HEAD SHA` integrity guard; **Fast Path** applies only when the Round `#N` delta touches no navigation/routes, persistable state, Room migrations, or visual UI layout **and** prior Level 4 runtime verification was actually `Executed` and `PASS` — never carry forward a prior `SKIPPED` result). Bounded repair loop applies (`MAX_REPAIR_ATTEMPTS = 2`).
 4. **Incremental Consolidation & PR Update**:
    - Run the mandatory **Protected-Path Consolidation Diff Guard** from Step D (`git diff --name-only feature/<feature-id>..wt/impl-<feature-id>`).
    - Merge `wt/impl-<feature-id>` into `feature/<feature-id>` applying **only the Round `#N` delta** via atomic layer commits (`refactor(domain)`, `refactor(data)`, `fix(ui)`, `docs`), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`).

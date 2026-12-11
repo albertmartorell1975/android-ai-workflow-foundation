@@ -59,7 +59,7 @@ Every agent prefixes responses with its badge:
 ### Human Checkpoints & Execution Modes
 * **Checkpoints (`require_review_after`)**: Configurable per feature (`"planner"`, `"implementer"`, `"validator"`, or array). Recommended high-leverage pattern: supervise after `"planner"` (`spec.md`) and via GitHub Pull Request review.
 * **Execution Modes**:
-  1. **Backlog Mode**: `@build-brief` -> `@harness-starter` -> `@workflow-orchestrator` (auto-detects open PR reviews first, then runs ready features whose `depends_on` are accepted, PR-clean, and merged into `develop`).
+  1. **Backlog Mode**: `@build-brief` -> `@harness-starter` -> `@workflow-orchestrator` (auto-detects open PR reviews first, then runs ready features whose `depends_on` are accepted, PR-clean, and merged into `<base_branch>` — `develop` by default).
   2. **Standalone Mode**: Pass an ad-hoc feature to `@workflow-orchestrator` -> runs pre-flight PR audit & `depends_on` gate, plans, implements (with KDoc), validates in the shared feature worktree, consolidates, opens the PR, and supports `review-fix`.
   3. **Post-PR Review (`review-fix`)**: Extracts trusted GitHub PR comments via `fetch-pr-review.mjs` into `pr-review.md` (`## PR Review Round #N`), repairs, re-validates (with Fast Path for bounded deltas), and pushes the delta while blocking dependent features until merged.
 ```

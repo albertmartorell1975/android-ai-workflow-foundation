@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.0.1] - 2026-12-11
+
+Hardening patch release addressing hook parser scalability, staged-commit accuracy, and single-worktree audit traceability.
+
+### Fixed
+* **Linear $O(n)$ Git Argument Parser & Staged-Index Guard (`check-agents-size` & `check-progress-size` JS + PS1):** Replaced the regex commit detector with a single-pass linear argument scanner (eliminating combinatorial backtracking on repeated short flags such as `git -p ... status`), scoped `git -C <dir>` resolution strictly before the `commit` subcommand (so `git commit -C HEAD` is never mistaken for a repo directory), and inspected staged index blobs (`git show :AGENTS.md` / `:PROGRESS.md`) on normal commits while reading the working tree for `-a`/`--all`/`--include`/`--only` or explicit pathspecs.
+* **Provider Hook Clarity (`agent-safety-hooks`):** Separated **Antigravity** (`.agents/hooks.json`, `PreToolUse`, `run_command`) from **Gemini CLI** (`.gemini/settings.json`, `BeforeTool`, `run_shell_command`) in the provider matrix.
+* **Validator Integrity Halt & Checkpoint Re-Validation (`workflow-orchestrator`):** Required immediate halt (refusing `ACCEPT`) when post-Validator `status` is dirty or `HEAD != VALIDATED_SHA`; required re-validation if `[Manual Worktree Edits]` modifies code at a post-Validator checkpoint; separated `Human Override` disclosure from prior `VALIDATED_SHA` evidence; verified code-tree parity after `merge --squash` so `last_verified_sha` records the published commit SHA on `feature/<id>`.
+* **`review-fix` Fast Path & Hydration Hygiene (`workflow-orchestrator`, `workflow-validator`, `workflow-implementer`):** Restricted `review-fix` Level 4 carry-forward strictly to rounds where prior Level 4 was `Executed` and `PASS` (never carrying forward `SKIPPED`); guarded worktree hydration copies with `git check-ignore -q`; aligned `Backlog Mode` templates to `<base_branch>` (`develop` by default).
+
+---
+
 ## [3.0.0] - 2026-12-11
 
 Major structural release focused on **unhobbling the agent harness**, **minimizing accepted code complexity (Anti-Slop)**, and **high-impact Android auditing** across multi-model and multi-provider environments (Antigravity / Gemini, Claude Code, Cursor).

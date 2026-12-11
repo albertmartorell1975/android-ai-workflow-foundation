@@ -64,7 +64,7 @@ Follow the ordered checklist in `spec.md` and the active **Module Topology** (`L
 - **Concise English KDoc**: Write concise (1–3 sentence) plain-English KDoc (`/** ... */`) ONLY on new/modified `public` contracts (domain models/repos/errors, UseCases, ViewModels, root reusable composables) and non-trivial `internal` classes/helpers with meaningful invariants. Keep KDoc in plain text by default (use `[Symbol]` links only when imported in the same file). Zero KDoc on `private` declarations, `*Primitives`, DTOs, Room `@Entity`/`@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` functions, `*Test.kt` files, 1:1 delegating wrappers, or obvious `@param` tags (`modifier`, `text`, `color`, `onClick`, `content`, etc.).
 
 ### Step 3: Self-Verification (`static-audit.mjs` + `@compiler` Suite)
-Before committing your worktree branch:
+Before finalizing your worktree checkpoint:
 1. Run deterministic static audit on your diff:
    ```bash
    node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>
@@ -74,11 +74,11 @@ Before committing your worktree branch:
    - `./gradlew assembleDebug` (or flavor equivalent)
    - `./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache` (or flavor equivalent)
    - Inspect Lint output / XML for warnings on modified or new files and fix them at the root cause.
-3. Capture exact commands, commit SHA, pass/fail outcomes, and test counts.
+3. Capture exact commands, pass/fail outcomes, and test counts.
 
 ### Step 4: Commit Worktree Checkpoint (`wt/impl-<feature-id>`)
-1. Confirm `git status` touches ONLY code, tests, and visual/schema assets justified by `spec.md` / `pr-review.md` (zero edits to `PROGRESS.md`, `feature_list.json`, `AGENTS.md`, `CONSTRAINTS.md`, or `.agents/`).
-2. Stage and commit your changes to `wt/impl-<feature-id>` so the worktree is clean (`git status --porcelain` empty) for read-only `workflow-validator` inspection.
+1. Confirm `git status` touches ONLY code, tests, and visual/schema assets justified by `spec.md` / `pr-review.md` (zero edits to `PROGRESS.md`, `feature_list.json`, `AGENTS.md`, `CONSTRAINTS.md`, or `.agents/`). Hydrated local files (`local.properties`, `.env`, etc.) are git-ignored and must never be staged.
+2. Stage and commit your changes to `wt/impl-<feature-id>` so the worktree is clean (`git status --porcelain` empty), then record the resulting committed `HEAD` SHA (`git rev-parse --short HEAD`) — optionally re-running `static-audit.mjs` on the clean committed `HEAD` so `HEAD_SHA` matches the reported commit.
 
 ---
 
