@@ -9,6 +9,8 @@
  * - Single Responsibility: Enforces the strict instruction budget (120 lines / 6 KB [6,144 bytes])
  *   on AGENTS.md before allowing any git commit, preventing "lost in the middle" and context rot
  *   degradation in AI context windows.
+ * - Resolves target directory from `git -C <dir>` or payload `cwd` / `workspace_root` before falling
+ *   back to `process.cwd()`, and fails closed on malformed JSON payloads.
  *
  * Materialized into the target project's hook directory:
  * - Claude Code: .claude/hooks/check-agents-size.js
@@ -22,7 +24,98 @@ const path = require("path");
 const MAX_SIZE_BYTES = 6144; // 6 KB
 const MAX_LINES = 120; // 120 lines hard cap (< 100 lines target)
 
-function checkAgentsSizeOnCommit(commandLine) {
+function detectProvider(scriptFilename, payload) {
+  const normalized = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
+  if (normalized.includes("/.claude/hooks/")) {
+    return "claude";
+  }
+  if (normalized.includes("/.cursor/hooks/")) {
+    return "cursor";
+  }
+  if (normalized.includes("/.agents/hooks/")) {
+    return "antigravity";
+  }
+
+  if (payload && typeof payload === "object") {
+    if (
+      payload.hook_event_name === "beforeShellExecution" ||
+      payload.hook_event_name === "preToolUse" ||
+      (typeof payload.command === "string" && !payload.toolCall)
+    ) {
+      return "cursor";
+    }
+    if (
+      payload.hook_event_name === "PreToolUse" ||
+      typeof payload.tool_name === "string" ||
+      (payload.tool_input && typeof payload.tool_input === "object")
+    ) {
+      return "claude";
+    }
+  }
+
+  if (process.env.CLAUDE_PROJECT_DIR) {
+    return "claude";
+  }
+
+  return "antigravity";
+}
+
+function buildResponse(provider, blockReason) {
+  if (provider === "claude") {
+    if (blockReason) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: blockReason
+        }
+      };
+    }
+    return null;
+  }
+
+  if (provider === "cursor") {
+    if (blockReason) {
+      return {
+        permission: "deny",
+        user_message: blockReason,
+        agent_message: blockReason
+      };
+    }
+    return {
+      permission: "allow"
+    };
+  }
+
+  if (blockReason) {
+    return {
+      decision: "deny",
+      reason: blockReason
+    };
+  }
+  return {
+    decision: "allow"
+  };
+}
+
+function resolveBaseDir(segment, payloadCwd) {
+  const baseCwd =
+    payloadCwd && typeof payloadCwd === "string" && payloadCwd.trim().length > 0
+      ? payloadCwd.trim()
+      : process.cwd();
+
+  const gitCMatch = segment.match(/\bgit\s+(?:.*?\s+)?-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/i);
+  if (gitCMatch) {
+    const targetDir = (gitCMatch[1] || gitCMatch[2] || gitCMatch[3] || "").trim();
+    if (targetDir) {
+      return path.resolve(baseCwd, targetDir);
+    }
+  }
+
+  return path.resolve(baseCwd);
+}
+
+function checkAgentsSizeOnCommit(commandLine, payloadCwd) {
   if (!commandLine || typeof commandLine !== "string") {
     return null;
   }
@@ -33,14 +126,16 @@ function checkAgentsSizeOnCommit(commandLine) {
     const segment = rawSegment.trim();
     if (!segment) continue;
 
-    if (/\bgit\s+commit\b/i.test(segment)) {
+    if (/\bgit\b(?:\s+(?:-[A-Za-z](?:\s+(?:"[^"]+"|'[^']+'|\S+))?|--[a-z-]+(?:=(?:"[^"]+"|'[^']+'|\S+))?))*\s+commit\b/i.test(segment)) {
+      const targetDir = resolveBaseDir(segment, payloadCwd);
       for (const candidate of ["AGENTS.md", "agents.md"]) {
-        const filePath = path.resolve(process.cwd(), candidate);
+        const filePath = path.resolve(targetDir, candidate);
         if (fs.existsSync(filePath)) {
           try {
             const stats = fs.statSync(filePath);
             const content = fs.readFileSync(filePath, "utf8");
-            const lineCount = content.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
+            const normalized = content.replace(/\r\n/g, "\n").replace(/\n$/, "");
+            const lineCount = normalized.length === 0 ? 0 : normalized.split("\n").length;
 
             if (lineCount > MAX_LINES || stats.size > MAX_SIZE_BYTES) {
               return (
@@ -60,52 +155,6 @@ function checkAgentsSizeOnCommit(commandLine) {
   return null;
 }
 
-function buildResponse(payload, blockReason) {
-  // 1. Claude Code format (`tool_name` / `tool_input` / `hook_event_name`)
-  if (
-    payload &&
-    (typeof payload.tool_name === "string" ||
-      typeof payload.tool_input === "object" ||
-      typeof payload.hook_event_name === "string")
-  ) {
-    if (blockReason) {
-      return {
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: blockReason
-        }
-      };
-    }
-    return null;
-  }
-
-  // 2. Cursor format (`beforeShellExecution` with top-level `command`)
-  if (payload && typeof payload.command === "string" && !payload.toolCall) {
-    if (blockReason) {
-      return {
-        permission: "deny",
-        user_message: blockReason,
-        agent_message: blockReason
-      };
-    }
-    return {
-      permission: "allow"
-    };
-  }
-
-  // 3. Antigravity / Gemini format (`toolCall` in `.agents/hooks.json`)
-  if (blockReason) {
-    return {
-      decision: "deny",
-      reason: blockReason
-    };
-  }
-  return {
-    decision: "allow"
-  };
-}
-
 function main() {
   let rawInput = "";
   process.stdin.setEncoding("utf8");
@@ -115,27 +164,57 @@ function main() {
   });
 
   process.stdin.on("end", () => {
-    try {
-      const payload = rawInput.trim() ? JSON.parse(rawInput) : {};
-
-      const commandLine =
-        payload?.tool_input?.command ||
-        payload?.tool_input?.CommandLine ||
-        payload?.toolCall?.args?.CommandLine ||
-        payload?.toolCall?.args?.command ||
-        payload?.command ||
-        "";
-
-      const blockReason = checkAgentsSizeOnCommit(commandLine);
-      const response = buildResponse(payload, blockReason);
-
+    if (!rawInput.trim()) {
+      const provider = detectProvider(__filename, null);
+      const response = buildResponse(provider, null);
       if (response !== null) {
         process.stdout.write(JSON.stringify(response) + "\n");
       }
       process.exit(0);
-    } catch (_err) {
-      process.exit(0);
     }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawInput);
+      if (payload === null || typeof payload !== "object") {
+        throw new Error("Hook payload must be a JSON object.");
+      }
+    } catch (_err) {
+      const provider = detectProvider(__filename, null);
+      const reason =
+        "Blocked by Android AI Workflow Foundation context size hook (fail-closed): Malformed JSON payload received on stdin.";
+      process.stderr.write(reason + "\n");
+      const response = buildResponse(provider, reason);
+      if (response !== null) {
+        process.stdout.write(JSON.stringify(response) + "\n");
+      }
+      process.exit(provider === "claude" || provider === "cursor" ? 2 : 0);
+    }
+
+    const commandLine =
+      payload?.tool_input?.command ||
+      payload?.tool_input?.CommandLine ||
+      payload?.toolCall?.args?.CommandLine ||
+      payload?.toolCall?.args?.command ||
+      payload?.command ||
+      "";
+
+    const payloadCwd =
+      payload?.cwd ||
+      payload?.workspace_root ||
+      payload?.workspaceRoot ||
+      payload?.tool_input?.cwd ||
+      payload?.toolCall?.args?.Cwd ||
+      "";
+
+    const provider = detectProvider(__filename, payload);
+    const blockReason = checkAgentsSizeOnCommit(commandLine, payloadCwd);
+    const response = buildResponse(provider, blockReason);
+
+    if (response !== null) {
+      process.stdout.write(JSON.stringify(response) + "\n");
+    }
+    process.exit(0);
   });
 }
 

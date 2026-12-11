@@ -6,7 +6,7 @@
 # - Alternative Choice: Native Windows alternative for environments without Node.js runtime installed.
 #   (For the primary universal multi-platform Node.js hook, see protect-harness-files.template.js).
 #
-# Prevents subagent worktrees (.worktrees/{impl,val,doc}-*) from mutating protected harness, hook,
+# Prevents subagent worktrees (.worktrees/{impl,val,doc,wt}-*) from mutating protected harness, hook,
 # CI workflow, or governance files (.agents/, .claude/, .cursor/, .github/workflows/, AGENTS.md,
 # CONSTRAINTS.md) without affecting root workspace or Parallel Wave worktrees (.worktrees/<feature-id>).
 $ErrorActionPreference = "Stop"
@@ -141,16 +141,16 @@ function Find-WorktreeContext {
     foreach ($src in $PathSources) {
         if ([string]::IsNullOrWhiteSpace($src)) { continue }
         $norm = $src.Replace("\", "/").Trim()
-        if ($norm -match '(?i)^(.*(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/]+)(?:\/|$)') {
+        if ($norm -match '(?i)^(.*(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/]+)(?:\/|$)') {
             return (New-WorktreeContext -RawWt $Matches[1])
         }
     }
     if (-not [string]::IsNullOrWhiteSpace($CommandLine)) {
         $normCmd = $CommandLine.Replace("\", "/")
-        if ($normCmd -match '(?i)["'']([^"''`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/"''`]+)(?=\/|["''])') {
+        if ($normCmd -match '(?i)["'']([^"''`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"''`]+)(?=\/|["''])') {
             return (New-WorktreeContext -RawWt $Matches[1])
         }
-        if ($normCmd -match '(?i)(?:^|[\s"''`(=;,])([^\s"''`(=;,]*\.worktrees\/(?:impl|val|doc)-[^/\s"''`(=;,]+)(?=\/|[\s"''`);,|&><}]|$)') {
+        if ($normCmd -match '(?i)(?:^|[\s"''`(=;,])([^\s"''`(=;,]*\.worktrees\/(?:impl|val|doc|wt)-[^/\s"''`(=;,]+)(?=\/|[\s"''`);,|&><}]|$)') {
             return (New-WorktreeContext -RawWt $Matches[1])
         }
     }

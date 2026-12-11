@@ -6,7 +6,7 @@
  * PURPOSE & PLATFORM COMPATIBILITY:
  * - Language: Node.js (JavaScript). Universal multi-platform implementation (macOS, Linux, Windows).
  * - Target Providers: Claude Code, Gemini / Antigravity, Cursor.
- * - Single Responsibility: Prevents subagent worktrees (.worktrees/{impl,val,doc}-*) from mutating
+ * - Single Responsibility: Prevents subagent worktrees (.worktrees/{impl,val,doc,wt}-*) from mutating
  *   Foundation harness, hook, CI workflow, or governance files (.agents/, .claude/, .cursor/,
  *   .github/workflows/, AGENTS.md, CONSTRAINTS.md) via file-edit tools or shell commands, including
  *   parent-repo path traversal escapes (e.g., ../../AGENTS.md).
@@ -157,7 +157,7 @@ function findWorktreeContext(pathSources, commandLine) {
   for (const src of pathSources) {
     if (!src || typeof src !== "string") continue;
     const norm = src.replace(/\\/g, "/").trim();
-    const match = norm.match(/^(.*(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/]+)(?:\/|$)/i);
+    const match = norm.match(/^(.*(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/]+)(?:\/|$)/i);
     if (match) {
       return buildWorktreeContext(match[1]);
     }
@@ -166,13 +166,13 @@ function findWorktreeContext(pathSources, commandLine) {
   if (commandLine && typeof commandLine === "string") {
     const normCmd = commandLine.replace(/\\/g, "/");
     const quotedMatch = normCmd.match(
-      /["']([^"'`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc)-[^/"'`]+)(?=\/|["'])/i
+      /["']([^"'`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"'`]+)(?=\/|["'])/i
     );
     if (quotedMatch) {
       return buildWorktreeContext(quotedMatch[1]);
     }
     const tokenMatch = normCmd.match(
-      /(?:^|[\s"'`(=;,])([^\s"'`(=;,]*\.worktrees\/(?:impl|val|doc)-[^/\s"'`(=;,]+)(?=\/|[\s"'`);,|&><}]|$)/i
+      /(?:^|[\s"'`(=;,])([^\s"'`(=;,]*\.worktrees\/(?:impl|val|doc|wt)-[^/\s"'`(=;,]+)(?=\/|[\s"'`);,|&><}]|$)/i
     );
     if (tokenMatch) {
       return buildWorktreeContext(tokenMatch[1]);
@@ -292,7 +292,7 @@ function checkProtectedCommand(commandLine, cwd, ctx) {
 
   const blockReason =
     "Blocked by Android AI Workflow Foundation harness protection hook: " +
-    "Subagent worktrees (.worktrees/{impl,val,doc}-*) must not mutate protected governance, hook, or CI workflow files " +
+    "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not mutate protected governance, hook, or CI workflow files " +
     "(.agents/, .claude/, .cursor/, .github/workflows/, AGENTS.md, CONSTRAINTS.md).";
 
   const segments = commandLine.split(/(?:;|\|\||&&|(?<!>)&(?!>)|\r?\n)/);
@@ -365,7 +365,7 @@ function evaluatePayload(payload) {
     if (isProtectedTargetPath(targetPath, cwd, ctx)) {
       return (
         "Blocked by Android AI Workflow Foundation harness protection hook: " +
-        `Subagent worktrees (.worktrees/{impl,val,doc}-*) must not modify protected harness file '${targetPath}'. ` +
+        `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not modify protected harness file '${targetPath}'. ` +
         "Harness, hook, CI workflow, AGENTS.md, and CONSTRAINTS.md edits are reserved for the root workspace or orchestrator."
       );
     }

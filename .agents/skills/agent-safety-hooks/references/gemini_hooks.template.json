@@ -15,6 +15,10 @@
           {
             "type": "command",
             "command": "node ./hooks/check-agents-size.js"
+          },
+          {
+            "type": "command",
+            "command": "node ./hooks/check-progress-size.js"
           }
         ]
       },
