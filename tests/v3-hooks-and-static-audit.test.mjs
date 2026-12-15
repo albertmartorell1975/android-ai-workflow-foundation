@@ -587,6 +587,10 @@ describe("v3.0 Foundation Manifest, Catalog & Budget Integrity", () => {
     const featureListMatch = templatesText.match(/## `feature_list\.json`[\s\S]*?```json\r?\n([\s\S]*?)```/);
     assert.ok(featureListMatch, "feature_list.json template block missing in artifact-templates.md");
     const parsedSchema = JSON.parse(featureListMatch[1]);
-    assert.equal("evidence" in parsedSchema[0], false, "feature_list.json template must not include 'evidence'");
+    assert.deepEqual(
+      Object.keys(parsedSchema[0]),
+      ["id", "title", "depends_on", "status", "require_review_after", "complexity", "pr", "last_verified_sha"],
+      "feature_list.json template must use the exact 8-field uniform prose-free schema"
+    );
   });
 });

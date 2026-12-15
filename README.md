@@ -145,10 +145,11 @@ your-android-project/
 ├── AGENTS.md                           # Routing map & project guardrails (max 120 lines / 6 KB)
 ├── PROGRESS.md                         # Compact live state board (max 80 lines / 4 KB)
 ├── CONSTRAINTS.md                      # Durable MUST / MUST NOT architectural rules
-├── feature_list.json                   # Lightweight backlog queue, depends_on, complexity, checkpoints & status
+├── feature_list.json                   # Strict 8-field state-machine queue (id, title, depends_on, status, checkpoints, complexity, pr, sha)
 ├── .gitattributes                      # Collapses Roborazzi PNGs, Room schemas & validator reports in PR diffs
 ├── .github/workflows/gate.yml          # Least-privilege CI gate (Gradle verify + Gitleaks secrets-scan)
 └── docs/features/<feature-id>/
+    ├── brief.md                        # Optional on-demand pre-planner context (repro notes, review findings)
     ├── spec.md                         # Unified contract (Given/When/Then + layers + test plan)
     ├── ui/
     │   ├── screens/                    # Reference mockups (PNG/HTML — never converted to drawables)

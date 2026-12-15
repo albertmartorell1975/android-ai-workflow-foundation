@@ -44,7 +44,7 @@ Purpose: concise, provider-agnostic harness map and landing page for agents (ali
 4. `CONTEXT.md` & `docs/build-brief.md` — Domain glossary and product scope (when present).
 5. `.agents/skills/README.md` — On-demand (*Just-In-Time*) modular skills and technical guardrails.
 
-Read on demand: `ARCHITECTURE.md`, `DESIGN.md`, `docs/features/<feature-id>/spec.md`, `docs/features/<feature-id>/validator/validation-report.md`, and `docs/features/<feature-id>/validator/pr-review.md` (`Round #1..#N`).
+Read on demand: `ARCHITECTURE.md`, `DESIGN.md`, `docs/features/<feature-id>/brief.md`, `docs/features/<feature-id>/spec.md`, `docs/features/<feature-id>/validator/validation-report.md`, and `docs/features/<feature-id>/validator/pr-review.md` (`Round #1..#N`).
 
 ---
 
@@ -209,7 +209,7 @@ Record only durable `MUST` and `MUST NOT` rules that future sessions and subagen
 
 ## `feature_list.json`
 
-Purpose: lightweight, machine-readable feature queue (owned by `workflow-orchestrator` and `workflow-planner`). Detailed verification evidence lives strictly in `validation_path` (`docs/features/<feature-id>/validator/validation-report.md`) — never bloat `feature_list.json` with log arrays. Generate valid JSON only.
+Purpose: lightweight, machine-readable pure state-machine queue (owned by `workflow-orchestrator` and `workflow-planner`). Every entry uses the exact same **8 fixed fields** with **zero free-text prose fields** (`notes`, `user_visible_behavior`, `verification`, `evidence`, `area` are prohibited) and **zero redundant path fields** (`docs/features/<id>/spec.md` and `docs/features/<id>/validator/validation-report.md` are derived deterministically from `id`). When a pending feature needs pre-planner context beyond its `title` (repro notes, visual review findings, constraints), store it on-demand in `docs/features/<id>/brief.md`. Detailed verification evidence lives strictly in `docs/features/<id>/validator/validation-report.md`. Generate valid JSON only.
 
 Schema:
 
@@ -217,22 +217,13 @@ Schema:
 [
   {
     "id": "short-kebab-case-id",
-    "area": "product-area",
     "title": "Short feature title",
-    "user_visible_behavior": "What the user or system can observe when this works.",
     "depends_on": [],
     "status": "not_started",
     "require_review_after": null,
     "complexity": null,
     "pr": null,
-    "last_verified_sha": null,
-    "spec_path": "docs/features/short-kebab-case-id/spec.md",
-    "validation_path": "docs/features/short-kebab-case-id/validator/validation-report.md",
-    "verification": [
-      "./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache",
-      "Concrete acceptance or pure JVM unit test verification step."
-    ],
-    "notes": "Relevant constraints, source docs, dependencies, or known risks."
+    "last_verified_sha": null
   }
 ]
 ```
@@ -245,7 +236,7 @@ Status values:
 - `accepted`: `workflow-validator` returned `accept` and `workflow-orchestrator` persisted `validation-report.md` + `last_verified_sha` and consolidated atomic commits.
 - `accepted_override`: `workflow-validator` did not return `accept` (e.g. `needs_human_review` after `MAX_REPAIR_ATTEMPTS`), and the developer explicitly authorized a `Human Override` recorded in `validation-report.md` (with `OVERRIDE_SHA` and unvalidated-delta disclosure); `last_verified_sha` MUST be `null`. Qualifies for PR publication and `depends_on` once merged, without claiming Validator `ACCEPT`.
 - `needs_human_review`: Repair loop reached `MAX_REPAIR_ATTEMPTS` without `accept`; awaiting explicit human decision (Override, Human Hint, Re-plan, or Cancel).
-- `blocked`: Implementation or validation cannot proceed due to an explicit blocker recorded in `notes` and `PROGRESS.md`.
+- `blocked`: Implementation or validation cannot proceed due to an explicit blocker recorded in `PROGRESS.md` (`Open PRs / blockers`).
 
 `require_review_after` values (Optional Human-in-the-Loop Checkpoints):
 

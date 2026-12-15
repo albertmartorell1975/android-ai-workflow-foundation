@@ -3,7 +3,7 @@ name: workflow-planner
 description: Foundation-native Feature Planner and Specification Architect. Analyzes the repository and feature requirements to produce the unified implementation specification at docs/features/<feature-id>/spec.md before handing off to workflow-implementer.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.0.0
+  version: 3.1.0
   keywords:
     - workflow
     - planning
@@ -58,7 +58,7 @@ You are the **Feature Planner & Specification Architect** subagent (or standalon
 
 1. `AGENTS.md`
 2. `PROGRESS.md` (if present)
-3. `feature_list.json` (if present)
+3. `feature_list.json` (if present) and `docs/features/<feature-id>/brief.md` (when present, for on-demand pre-planner context)
 4. `CONSTRAINTS.md` and `ARCHITECTURE.md` (if present)
 5. `DESIGN.md` (when the feature involves UI or visual behavior)
 6. Discovery docs when present (`CONTEXT.md`, `docs/build-brief.md`, `docs/domain-model.md`, `docs/adr/*.md`)

@@ -19,7 +19,7 @@ Create or update the smallest useful repository harness so any orchestrator or s
 - Only create/update these artifacts:
   - `AGENTS.md`, `PROGRESS.md`, `CONSTRAINTS.md` (if durable rules exist), `feature_list.json`
   - `.github/workflows/gate.yml`, `.gitattributes` (collapse generated snapshots/schemas/reports in PR diffs)
-  - `docs/features/<feature-id>/{ui/screens,ui/resources,validator}/` (never recreate existing folders)
+  - `docs/features/<feature-id>/{ui/screens,ui/resources,validator}/` (never recreate existing folders) and optional `docs/features/<feature-id>/brief.md` when a pending feature needs pre-planner context beyond its `title`
 - Read existing files first and update conservatively; never overwrite useful human-authored content.
 - Preserve the repository's document language and style (infer from discovery docs; ask only without evidence).
 

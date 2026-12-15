@@ -16,7 +16,7 @@ Split a feature into ordered sub-slices chained via `depends_on` when:
 
 Scope assessment exclusions & anti-piggybacking:
 - **Exclude non-code & harness artifacts from scope breadth**: graphic icons/assets (`*.webp`, `*.png`, vector XML), Roborazzi golden snapshots (`**/snapshots/*.png`), Room schema exports (`**/schemas/*.json`), and harness files (`docs/features/**`, `PROGRESS.md`, `feature_list.json`) do not make a slice "too broad" on their own.
-- **Zero Piggybacking**: never attach follow-up cleanups from earlier PRs onto a functional feature's `notes`. Resolve review items inside their own PR's `review-fix` loop or register a dedicated small `refactor`/`chore` slice.
+- **Zero Piggybacking**: never attach follow-up cleanups from earlier PRs onto a functional feature's `brief.md` or `spec.md`. Resolve review items inside their own PR's `review-fix` loop or register a dedicated small `refactor`/`chore` slice.
 
 Sizing guidance:
 - Full MVP from `@build-brief`: roughly 12–35 atomic slices, never 4–5 broad epics.
@@ -38,7 +38,7 @@ If the Android app is not bootstrapped yet, record in `PROGRESS.md` that product
 
 - [ ] `AGENTS.md` answers: what the project is, how to start, how to verify, and how the multi-agent pipeline works — provider-agnostic and **≤ 120 lines / 6 KB (6,144 bytes)**.
 - [ ] `feature_list.json` is valid JSON.
-- [ ] Every feature has `id`, `area`, `title`, `user_visible_behavior`, `depends_on`, `status`, optional `require_review_after`, optional `complexity` (`null` until assessed by `workflow-planner`), optional `pr` & `last_verified_sha`, `spec_path`, `validation_path`, `verification`, `notes` (zero bloated `evidence` log arrays).
+- [ ] Every feature uses the uniform 8-field contract (`id`, `title`, `depends_on`, `status`, `require_review_after`, `complexity`, `pr`, `last_verified_sha`) with zero free-text prose (`notes`, `user_visible_behavior`, `verification`, `evidence`, `area`) and zero redundant path fields; any pre-planner context beyond `title` lives on-demand in `docs/features/<feature-id>/brief.md`.
 - [ ] Every `depends_on` entry references an existing `id`, is not self-referencing, and creates no cycle.
 - [ ] `PROGRESS.md` follows the compact live-board layout (**≤ 80 lines / 4 KB**) naming the standard startup and verification paths.
 - [ ] `.github/workflows/gate.yml` exists (or an existing CI workflow was preserved).

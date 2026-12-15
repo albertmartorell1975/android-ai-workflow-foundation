@@ -35,7 +35,7 @@
 4. `CONTEXT.md` & `docs/build-brief.md` — Domain glossary and product scope (when present).
 5. `.agents/skills/README.md` — On-demand (*Just-In-Time*) modular skills and technical guardrails.
 
-Read on demand: `ARCHITECTURE.md`, `DESIGN.md`, `docs/features/<feature-id>/spec.md`, `docs/features/<feature-id>/validator/validation-report.md`, and `docs/features/<feature-id>/validator/pr-review.md` (`Round #1..#N`).
+Read on demand: `ARCHITECTURE.md`, `DESIGN.md`, `docs/features/<feature-id>/brief.md`, `docs/features/<feature-id>/spec.md`, `docs/features/<feature-id>/validator/validation-report.md`, and `docs/features/<feature-id>/validator/pr-review.md` (`Round #1..#N`).
 
 ---
 

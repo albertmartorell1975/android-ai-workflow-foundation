@@ -3,7 +3,7 @@ name: workflow-orchestrator
 description: Master multi-agent orchestrator for the Android AI Workflow Foundation. Coordinates feature development in Standalone Feature Mode, Backlog Queue Mode (feature_list.json), and GitHub PR delivery across four operational modes (plan, execute, publish, review-fix), managing a single hydrated git worktree per feature and delegating sequentially to workflow-planner, workflow-implementer, and workflow-validator.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.0.0
+  version: 3.1.0
   keywords:
     - orchestrator
     - multi-agent
@@ -31,7 +31,7 @@ Prefix responses and status updates with your role badge:
 ## 1. Scope, Harness State & Git Ownership
 
 - The orchestrator coordinates, updates harness state (`PROGRESS.md`, `feature_list.json`), and commits; it never writes application code or tests while a subagent owns that role.
-- **Exclusive Harness State Ownership**: Only `workflow-orchestrator` (and `workflow-planner` in Stage 1 for initial registration/`complexity`) updates `PROGRESS.md` (strictly compact live board ≤ 80 lines / 4 KB) and `feature_list.json` (lightweight queue without bloated `evidence` arrays). `workflow-implementer` never touches `PROGRESS.md` or `feature_list.json` inside its worktree.
+- **Exclusive Harness State Ownership**: Only `workflow-orchestrator` (and `workflow-planner` in Stage 1 for initial registration/`complexity`) updates `PROGRESS.md` (strictly compact live board ≤ 80 lines / 4 KB) and `feature_list.json` (strictly 8-field uniform state-machine index: `id`, `title`, `depends_on`, `status`, `require_review_after`, `complexity`, `pr`, `last_verified_sha` — zero prose/path/evidence bloat; optional pre-planner context lives on-demand in `docs/features/<feature-id>/brief.md`). `workflow-implementer` never touches `PROGRESS.md` or `feature_list.json` inside its worktree.
 - **`git-governance` is exclusively owned by the orchestrator**: branch creation from `develop` (`base_sha`), atomic Conventional Commits (`Domain -> Data -> UseCases -> UI -> Docs`), PRs, and parallel wave rebases. Subagents never commit directly to `feature/<feature-id>`.
 - **Legacy Documenter Deprecation Notice**: If an existing consuming repo still contains a retired `.agents/agents/workflow-documenter.md`, `.claude/agents/workflow-documenter.md`, or `.cursor/agents/workflow-documenter.md`, surface a one-time notice recommending removal (concise KDoc is now authored inline by `workflow-implementer`).
 

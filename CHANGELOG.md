@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.1.0] - 2026-12-15
+
+Uniform 8-field prose-free `feature_list.json` schema and on-demand per-feature `brief.md` context routing.
+
+### Changed
+* **Strict 8-Field Uniform `feature_list.json` Contract (`harness-starter`, `workflow-orchestrator`, `workflow-planner`):** Removed all free-text prose fields (`notes`, `user_visible_behavior`, `verification`, `area`) and redundant path fields (`spec_path`, `validation_path`, deterministically derived from `id`). Every entry across all statuses now shares the exact same 8 fixed fields: `id`, `title`, `depends_on`, `status`, `require_review_after`, `complexity`, `pr`, and `last_verified_sha`, preventing structural queue bloat (~75–85% smaller index).
+* **On-Demand Pre-Planner Context (`docs/features/<feature-id>/brief.md`):** Moved optional pre-planner context (repro steps, visual review findings, constraints beyond `title`) out of `feature_list.json` into `docs/features/<feature-id>/brief.md`, read on-demand by `workflow-planner` and listed in `AGENTS_TEMPLATE.md` / `artifact-templates.md` (`Read on demand`). Recorded `blocked` reasons strictly in `PROGRESS.md` (`Open PRs / blockers`).
+* **Automated Schema Enforcement (`tests/v3-hooks-and-static-audit.test.mjs`):** Tightened the `feature_list.json` template assertion to enforce the exact 8-field key set (`Object.keys`) and prevent re-introducing prose, `evidence`, or redundant path fields.
+
+---
+
 ## [3.0.2] - 2026-12-11
 
 Follow-up hardening patch completing `v3.0.1` review convergence.
