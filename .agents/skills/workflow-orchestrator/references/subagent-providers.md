@@ -50,6 +50,7 @@ In Antigravity, subagent instructions are materialized under `.agents/agents/` a
   - `"🟢 Validator (workflow-validator)"`
 * **`Workspace`**: `"inherit"`
 * **`Prompt`**: Instruct the subagent to read its corresponding `.agents/agents/workflow-<role>.md` file (materialized by `workflow-initializer`). Pass dynamic handoff payload (feature ID, worktree path `.worktrees/impl-<feature-id>`, spec path, `VALIDATED_SHA`, Fast Path eligibility, repair brief on revise, or PR review brief).
+* **Visual Assets (`image-generator` / Nano Banana)**: On Antigravity, when `spec.md` §4 declares pending raster assets (or during `@build-brief`), invoke the built-in `image-generator` subagent per `.agents/skills/visual-assets/SKILL.md` (1–3 images/batch, 1K max, RGBA transparent). On Cursor / Claude Code without an image MCP/CLI, emit the manual fallback prompt card and wait for PNG placement in `docs/features/<feature-id>/ui/resources/`.
 
 ### B. Cursor (`.cursor/agents/`)
 Cursor loads subagent definitions from `.cursor/agents/<name>.md`:

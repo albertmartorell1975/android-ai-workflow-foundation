@@ -44,6 +44,7 @@ Technical standards shared by the active Foundation environment across all subag
 * **repository-pattern-governance**: Data layer, repository pattern, SSOT, and typed domain error governance (`DomainError`).
 * **testing-setup**: Pragmatic high-value testing strategy, anti-overengineering rules, and strict test budgets.
 * **viewmodel-architecture-governance**: Architectural rules for ViewModels, Hybrid UI State, Passive Initialization Mandate, and Single-Activity Process Death resilience (`SavedStateHandle`).
+* **visual-assets**: Just-In-Time (JIT) governance for generating, editing, and converting Android visual assets (VectorDrawable vs. Nano Banana `image-generator`, Stitch alignment, multi-provider fallbacks, batch caps, and `.webp` conversion; zero context load on non-visual features).
 
 ### 1.3 Android & System Patterns
 Active technical knowledge for Android, Kotlin, Compose, and platform-specific engineering.
@@ -64,7 +65,7 @@ Active technical knowledge for Android, Kotlin, Compose, and platform-specific e
 * **hilt**: Dependency Injection boundaries and optimizations.
 * **room-schema-governance**: Room database integrity, non-destructive migrations, and unapplied-PR migration discipline.
 
-The complete active set is defined by the 32 skills physically installed under `.agents/skills/`.
+The complete active set is defined by the 33 skills physically installed under `.agents/skills/`.
 
 > External origin does not imply optional status. A skill created by an external expert can still be an active Foundation skill when it is installed under `.agents/skills/`.
 

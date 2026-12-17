@@ -31,8 +31,9 @@ This skill ensures that any AI agent or developer modifying the UI adheres to th
 - **Typography**: Use variable font axes (weight) for interaction feedback via **Roboto Flex**.
 - **Motion**: Use **Spring Physics** (`MMMotion.SpringExpressive`) for consistent, tactile transitions.
 - **UI Design Assets & Resource Conversion**:
-    - **Screen Reference Layouts**: Full-screen mockups and layout blueprints must be stored in `docs/ui/<feature-id>/screens/` (or root `docs/ui/screens/`) as visual reference layout guides only (PNG/HTML). They must NOT be converted to drawables.
-    - **Graphic Assets**: Raw graphic assets, icons, and logos must be stored in `docs/ui/<feature-id>/resources/` (or root `docs/ui/resources/`) (PNG/JPEG) and converted to optimized `.webp` format in `app/src/main/res/drawable/ic_<name>.webp`.
+    - **Vector vs. Raster Gate**: Use **Material Symbols / `VectorDrawable` XML** for standard UI icons and simple 1–2 color geometric shapes; reserve raster generation (Nano Banana via JIT `visual-assets` skill) strictly for rich illustrations, logos, and transparent RGBA artwork (`1K` max, converted to `.webp < 150 KB`).
+    - **Screen Reference Layouts**: Full-screen mockups and layout blueprints (Stitch or generated concepts) must be stored in `docs/features/<feature-id>/ui/screens/` (or root `docs/ui/screens/`) as visual reference layout guides only (PNG/HTML). They must NOT be converted to drawables.
+    - **Graphic Assets**: Raw graphic assets, icons, and logos must be stored in `docs/features/<feature-id>/ui/resources/` (or root `docs/ui/resources/`) (PNG/JPEG) and converted to optimized `.webp` format in `app/src/main/res/drawable/ic_<name>.webp` (or `img_<name>.webp`).
 
 ## 4. Verification & Testing Protocol
 - **JDK 21**: Mandatory for projects targeting SDK 36+ (Robolectric/Roborazzi simulation).

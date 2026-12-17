@@ -141,6 +141,7 @@ so I can [expected outcome].
 * **States & Navigation:** [Loading, Error, Empty, Success states, type-safe Navigation routes / Navigation 3 `rememberNavBackStack`, A11y, Adaptive]
 * **Process Death & State Restoration:** [Enumerate EVERY distinct stateful screen, non-root destination, shared sub-graph flow, and critical interactive UI state (e.g. active search/filter, selected tab, form/draft input, modal/sheet) introduced or modified by this feature, and specify how each survives Activity recreation and OS LMK process death (`rememberSaveable` / `SavedStateHandle` / Room SSOT; ID-only route payloads) — this list drives mandatory Level 4 Probes 4A & 4B; write `N/A` only for pure stateless component/non-UI slices]
 * **Graphic Assets Conversion:** [List PNG/JPEG files in `docs/features/<feature-id>/ui/resources/` to convert to `.webp` in the target UI module (`app/src/main/res/drawable/ic_<name>.webp` in Layer-Based, or `<feature>/presentation/src/main/res/drawable/ic_<name>.webp` / `core/designsystem/src/main/res/drawable/` in Feature-First), or N/A. Screen mockups in `ui/screens/` are excluded.]
+* **Visual Assets Plan (Only if new/edited assets are needed — load `visual-assets` JIT):** [Compact table listing Asset, Role, Engine (`Material/VectorDrawable` vs. `Nano Banana 1K`), Raw Path, Android Output, and `DESIGN.md` palette/RGBA; write `N/A` for features without new visual assets.]
 
 ### API Design
 [Describe API endpoints, methods, DTOs, and error contracts, or state "No API changes required".]

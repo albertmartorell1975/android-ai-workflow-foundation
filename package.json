@@ -1,6 +1,6 @@
 {
   "name": "@albertmartorell/android-ai-workflow-foundation",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Unified Multi-Agent Workflow Foundation for Android. Combines Clean Architecture guardrails, compact project harness tracking, deterministic static auditing, and isolated git worktree subagents (orchestrator, planner, implementer, validator).",
   "scripts": {
     "postinstall": "echo \">>> MOTOR INSTALLED. Run 'Activate workflow-initializer' in your AI IDE to configure the Unified Multi-Agent Foundation Workflow.\"",
@@ -36,6 +36,7 @@
       "skills-index": ".agents/skills/README.md",
       "testing-setup": ".agents/skills/testing-setup/SKILL.md",
       "viewmodel-architecture-governance": ".agents/skills/viewmodel-architecture-governance/SKILL.md",
+      "visual-assets": ".agents/skills/visual-assets/SKILL.md",
       "workflow-planner": ".agents/skills/workflow-planner/SKILL.md",
       "workflow-implementer": ".agents/skills/workflow-implementer/SKILL.md",
       "workflow-initializer": ".agents/skills/workflow-initializer/SKILL.md",

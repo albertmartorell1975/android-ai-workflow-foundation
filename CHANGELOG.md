@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.2.0] - 2026-12-17
+
+Just-In-Time (`JIT`) visual asset governance (`visual-assets`) integrating Nano Banana (`image-generator`), VectorDrawable discipline, Stitch alignment, and multi-provider fallbacks with zero idle context overhead.
+
+### Added
+* **`visual-assets` Core Foundation Skill (JIT):** Added [`.agents/skills/visual-assets/SKILL.md`](.agents/skills/visual-assets/SKILL.md) and [`references/spec-and-conversion-guide.md`](.agents/skills/visual-assets/references/spec-and-conversion-guide.md) with diagram-first governance covering the Vector vs. Nano Banana decision tree, Stitch complementarity (`ui/screens/` vs. `ui/resources/`), `1–3` images/batch caps (`1K` max, RGBA transparent, `1+1` iterations/asset, `.webp < 150 KB`), quota/`429` fail-safe protocol, and multi-provider fallbacks (Antigravity native `image-generator`, optional MCP/CLI, or manual prompt card on Cursor/Claude Code). Not eagerly injected into `SUBAGENT_SKILLS.json` (`0` tokens on non-visual features).
+
+### Changed
+* **Pipeline & Discovery Touchpoints (`build-brief`, `design-system-governance`, `workflow-planner`, `workflow-orchestrator`, `workflow-implementer`):** Replaced legacy `imagegen`/Codex references with `visual-assets`, added the Vector vs. Raster gate in `design-system-governance`, added the optional `Visual Assets Plan` line in `spec.md` §4, and merged pre-checkpoint asset generation into the single post-Planner human checkpoint (`require_review_after: "planner"`).
+
+---
+
 ## [3.1.0] - 2026-12-15
 
 Uniform 8-field prose-free `feature_list.json` schema and on-demand per-feature `brief.md` context routing.

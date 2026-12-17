@@ -43,7 +43,7 @@ Because `workflow-validator` audits read-only inside the **same** hydrated `.wor
 - **One Feature Per Worktree (`WIP=1`)**: Do not implement opportunistic adjacent features or piggybacked cleanups.
 - **Review Convergence**: In Repair / `review-fix` passes, address only material findings with minimal localized edits; fix unapplied PR migrations in place instead of stacking patches.
 - **Graphic Assets Rule (`docs/features/<feature-id>/ui/`)**:
-  - Convert raw PNG/JPEG graphic assets in `docs/features/<feature-id>/ui/resources/` (or `docs/ui/resources/`) into optimized `.webp` format in the target UI module:
-    * **Layer-Based topology**: `app/src/main/res/drawable/ic_<name>.webp`
+  - Consume pre-approved raw PNG/JPEG graphic assets in `docs/features/<feature-id>/ui/resources/` (or `docs/ui/resources/`) and convert them into optimized `.webp` format (`< 150 KB`) in the target UI module (prefer `Material Symbols` / `VectorDrawable` XML for simple icons; never generate unsolicited art — load `visual-assets` JIT only if `spec.md` explicitly authorizes it):
+    * **Layer-Based topology**: `app/src/main/res/drawable/ic_<name>.webp` (or `img_<name>.webp`)
     * **Feature-First topology**: `<feature>/presentation/src/main/res/drawable/ic_<name>.webp` (or `core/designsystem/src/main/res/drawable/ic_<name>.webp` if shared across features).
   - **NEVER** convert full-screen mockups or screenshots in `docs/features/<feature-id>/ui/screens/` (or `docs/ui/screens/`) into drawables.
