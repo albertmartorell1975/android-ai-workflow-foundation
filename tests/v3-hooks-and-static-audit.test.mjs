@@ -511,6 +511,105 @@ describe("v3.0 Deterministic static-audit.mjs Matrix", () => {
     assert.equal(parsedLint[0].id, "MissingPermission");
     assert.equal(parsedLint[0].line, 12);
   });
+
+  test("v3.3 Enforcement Manifest emits PITEST_REQUIRED, SNAPSHOT_VISUAL_AUDIT_REQUIRED, ROOM_MIGRATION_CHANGED, and PR-leak warnings", () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-v33-manifest-"));
+    try {
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "pitest.enabled=true\n", "utf8");
+      fs.mkdirSync(path.join(tmpRepo, "domain/src/main/java/com/demo"), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, "data/src/main/java/com/demo/response"), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, "app/src/main/java/com/demo/db"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpRepo, "domain/build.gradle.kts"),
+        'plugins { id("org.jetbrains.kotlin.jvm"); alias(libs.plugins.demo.jvm.pitest) }\n',
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "data/build.gradle.kts"),
+        'plugins { id("org.jetbrains.kotlin.jvm"); alias(libs.plugins.demo.jvm.pitest) }\n',
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "app/build.gradle.kts"),
+        'plugins { id("com.android.application") }\n',
+        "utf8"
+      );
+
+      const rainWindowSrc = "package com.demo\nenum class RainWindow(val hours: Int) { LAST_HOUR(1) }\n";
+      const dtoSrc = [
+        "package com.demo.response",
+        "import com.google.gson.annotations.SerializedName",
+        "data class WeatherDto(@SerializedName(\"name\") val cityName: String)"
+      ].join("\n") + "\n";
+      const dbSrc = [
+        "package com.demo.db",
+        "private const val FETCH_TIMEOUT_MS = 10_000L",
+        "internal interface FetchCallbacks",
+        "val MIGRATION_3_4 = object : Migration(3, 4) {}"
+      ].join("\n") + "\n";
+
+      fs.writeFileSync(path.join(tmpRepo, "domain/src/main/java/com/demo/RainWindow.kt"), rainWindowSrc);
+      fs.writeFileSync(path.join(tmpRepo, "data/src/main/java/com/demo/response/WeatherDto.kt"), dtoSrc);
+      fs.writeFileSync(path.join(tmpRepo, "app/src/main/java/com/demo/db/Migrations.kt"), dbSrc);
+
+      const diff = [
+        "diff --git a/domain/src/main/java/com/demo/RainWindow.kt b/domain/src/main/java/com/demo/RainWindow.kt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/domain/src/main/java/com/demo/RainWindow.kt",
+        "@@ -0,0 +1,2 @@",
+        "+package com.demo",
+        "+enum class RainWindow(val hours: Int) { LAST_HOUR(1) }",
+        "diff --git a/data/src/main/java/com/demo/response/WeatherDto.kt b/data/src/main/java/com/demo/response/WeatherDto.kt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/data/src/main/java/com/demo/response/WeatherDto.kt",
+        "@@ -0,0 +1,3 @@",
+        "+package com.demo.response",
+        "+import com.google.gson.annotations.SerializedName",
+        "+data class WeatherDto(@SerializedName(\"name\") val cityName: String)",
+        "diff --git a/app/src/main/java/com/demo/db/Migrations.kt b/app/src/main/java/com/demo/db/Migrations.kt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/app/src/main/java/com/demo/db/Migrations.kt",
+        "@@ -0,0 +1,4 @@",
+        "+package com.demo.db",
+        "+private const val FETCH_TIMEOUT_MS = 10_000L",
+        "+internal interface FetchCallbacks",
+        "+val MIGRATION_3_4 = object : Migration(3, 4) {}",
+        "diff --git a/app/src/test/snapshots/Component.Light.png b/app/src/test/snapshots/Component.Light.png",
+        "new file mode 100644",
+        "Binary files /dev/null and b/app/src/test/snapshots/Component.Light.png differ"
+      ].join("\n");
+
+      const entries = parseUnifiedDiff(diff);
+      const result = auditDiff({
+        entries,
+        repoDir: tmpRepo,
+        readFile: (rel) => {
+          const full = path.join(tmpRepo, rel);
+          return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        }
+      });
+
+      assert.equal(result.blockers.length, 0);
+      assert.equal(result.manifest.pitestRequired, true);
+      assert.deepEqual(
+        result.manifest.pitestTargets.map((t) => `${t.module}::${t.targets.join(",")}`).sort(),
+        [":data::com.demo.response.WeatherDto*", ":domain::com.demo.RainWindow*"]
+      );
+      assert.deepEqual(result.manifest.snapshotVisualAuditRequired, ["app/src/test/snapshots/Component.Light.png"]);
+      assert.equal(result.manifest.roomMigrationChanged, true);
+
+      const warningRules = result.warnings.map((w) => w.rule);
+      assert.ok(warningRules.includes("DTO_NON_NULL_GSON_RISK"), `Missing DTO_NON_NULL_GSON_RISK: ${warningRules}`);
+      assert.ok(warningRules.includes("UNEXPLAINED_TIMING_CONSTANT"), `Missing UNEXPLAINED_TIMING_CONSTANT: ${warningRules}`);
+      assert.ok(warningRules.includes("INTERNAL_CONTRACT_KDOC_MISSING"), `Missing INTERNAL_CONTRACT_KDOC_MISSING: ${warningRules}`);
+      assert.ok(warningRules.includes("ROOM_MIGRATION_SEMANTIC_CHECK"), `Missing ROOM_MIGRATION_SEMANTIC_CHECK: ${warningRules}`);
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("v3.0 Foundation Manifest, Catalog & Budget Integrity", () => {

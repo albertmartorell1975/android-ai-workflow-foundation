@@ -1,6 +1,6 @@
-# Scoped Mutation Testing Protocol (`workflow-validator` — Level 3 Opt-In)
+# Scoped Mutation Testing Protocol (`workflow-validator` — Level 3 Mandatory When `PITEST_REQUIRED=true`)
 
-Load this reference **only** when `git diff --name-only` touches production `.kt` files inside pure Kotlin/JVM modules (`org.jetbrains.kotlin.jvm`). If no pure-JVM production files changed, if `gradle.properties` sets `pitest.enabled=false`, or if the repository does not configure PITest — record `Mutation Testing (PITest): SKIPPED` in 0 seconds without invoking Gradle.
+Triggered deterministically by `static-audit.mjs` (`PITEST_REQUIRED=true` + `PITEST_TARGETS`) whenever `gradle.properties` sets `pitest.enabled=true` and `git diff --name-only` touches production `.kt` files inside pure Kotlin/JVM modules (`org.jetbrains.kotlin.jvm`). When `PITEST_REQUIRED=true`, running scoped PITest is **MANDATORY** (never skip with `"not requested in spec.md"`; `workflow-orchestrator` will reject `ACCEPT`). If `PITEST_REQUIRED=false` (no pure-JVM production files changed, `pitest.enabled=false`, or PITest not configured), record `Mutation Testing (PITest): SKIPPED` in 0 seconds without invoking Gradle.
 
 ---
 

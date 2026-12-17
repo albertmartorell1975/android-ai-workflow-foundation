@@ -15,7 +15,9 @@ Configured per feature in `feature_list.json` or requested ad-hoc in the prompt:
 - Array (e.g. `["planner", "validator"]`): pause at several stages for critical features.
 - Unrecognized values are treated permissively as `null`.
 
-**Recommended pattern**: `"require_review_after": "planner"` to approve `spec.md`, let the core loop run autonomously, then review the resulting GitHub Pull Request (see [PR Review Loop](pr-review-loop.md)).
+**Recommended patterns**:
+- `"require_review_after": "planner"` to approve `spec.md`, let the core loop run autonomously (keeping `High` for `medium` Room/UI/contract features or `high`), then review the resulting GitHub Pull Request (see [PR Review Loop](pr-review-loop.md)).
+- `"require_review_after": ["planner", "implementer"]` (**3-Block Model Split** on Antigravity): approve `spec.md` on `High`, optionally switch chat model to `Medium` for `workflow-implementer`, then switch back to `High` at the `"implementer"` checkpoint before launching `workflow-validator` with `Model: "inherit"`.
 
 When a checkpointed stage completes, pause, show the stage summary with clickable artifact links, and offer:
 

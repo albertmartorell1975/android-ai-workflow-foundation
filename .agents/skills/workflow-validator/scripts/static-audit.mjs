@@ -214,10 +214,98 @@ function isPreviewKdoc(fullLines, kdocLine1Based) {
   return false;
 }
 
+function hasPrecedingComment(fullLines, line1Based, maxLookback = 4) {
+  if (!Array.isArray(fullLines) || fullLines.length === 0) return false;
+  let checked = 0;
+  for (let i = line1Based - 2; i >= 0 && checked < maxLookback; i -= 1) {
+    const trimmed = fullLines[i].trim();
+    if (!trimmed) continue;
+    checked += 1;
+    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/**") || trimmed.endsWith("*/")) {
+      return true;
+    }
+    if (!trimmed.startsWith("@")) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function readPitestEnabled(repoDir) {
+  if (!repoDir) return false;
+  const propsPath = path.join(repoDir, "gradle.properties");
+  if (!fs.existsSync(propsPath)) return false;
+  try {
+    const content = fs.readFileSync(propsPath, "utf8");
+    return /^\s*pitest\.enabled\s*=\s*true\s*$/im.test(content);
+  } catch {
+    return false;
+  }
+}
+
+function isPureJvmPitestModule(repoDir, moduleRoot) {
+  if (!repoDir || !moduleRoot) return false;
+  const candidates = [
+    path.join(repoDir, moduleRoot, "build.gradle.kts"),
+    path.join(repoDir, moduleRoot, "build.gradle")
+  ];
+  for (const buildFile of candidates) {
+    if (!fs.existsSync(buildFile)) continue;
+    try {
+      const content = fs.readFileSync(buildFile, "utf8");
+      const isAndroid = /com\.android\.|android\.application|android\.library/i.test(content);
+      const hasPitest = /pitest/i.test(content);
+      return !isAndroid && hasPitest;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function computePitestTargets(entries, readFile, repoDir) {
+  if (!readPitestEnabled(repoDir)) return [];
+  const moduleCache = new Map();
+  const targetsByModule = new Map();
+
+  for (const entry of entries) {
+    const lower = entry.file.toLowerCase();
+    if (!lower.endsWith(".kt") || !/(?:^|\/)src\/main\//.test(lower)) continue;
+    const srcIdx = entry.file.toLowerCase().indexOf("/src/main/");
+    if (srcIdx <= 0) continue;
+    const moduleRoot = entry.file.slice(0, srcIdx);
+    const gradleModule = ":" + moduleRoot.replace(/\//g, ":");
+
+    if (!moduleCache.has(moduleRoot)) {
+      moduleCache.set(moduleRoot, isPureJvmPitestModule(repoDir, moduleRoot));
+    }
+    if (!moduleCache.get(moduleRoot)) continue;
+
+    const fullContent = readFile(entry.file);
+    if (typeof fullContent !== "string") continue;
+    // Skip pure interfaces/data-only files only? No — let PITest + Validator decision tree handle them,
+    // except skip pure Retrofit/DAO interface-only files with zero method bodies or companion logic
+    const pkgMatch = fullContent.match(/^\s*package\s+([\w.]+)/m);
+    if (!pkgMatch) continue;
+    const fileBase = path.basename(entry.file, ".kt");
+    const glob = `${pkgMatch[1]}.${fileBase}*`;
+    if (!targetsByModule.has(gradleModule)) {
+      targetsByModule.set(gradleModule, new Set());
+    }
+    targetsByModule.get(gradleModule).add(glob);
+  }
+
+  return Array.from(targetsByModule.entries()).map(([module, globs]) => ({
+    module,
+    targets: Array.from(globs).sort()
+  }));
+}
+
 export function auditDiff({
   entries,
   readFile = () => null,
   lintIssues = [],
+  repoDir = "",
   maxTestsPerClass = DEFAULT_MAX_TESTS_PER_CLASS,
   maxAddedTests = DEFAULT_MAX_ADDED_TESTS
 }) {
@@ -228,6 +316,8 @@ export function auditDiff({
   let totalAddedLines = 0;
   let totalAddedTests = 0;
   const entryMap = new Map();
+  const changedSnapshots = [];
+  let roomMigrationChanged = false;
 
   for (const entry of entries) {
     entryMap.set(entry.file.toLowerCase(), entry);
@@ -252,11 +342,20 @@ export function auditDiff({
     const isDesignSystemFile = /(?:^|\/)designsystem\//.test(lower);
     const isPreviewTester = /(?:previewtester|roborazzi).*\.kt$/i.test(file);
     const isManifest = lower.endsWith("androidmanifest.xml");
+    const isSnapshotPng = /(?:^|\/)snapshots\/.*\.png$/.test(lower);
+    const isResponseDtoFile = /(?:^|\/)response\/.*\.kt$/.test(lower);
+
+    if (isSnapshotPng) {
+      changedSnapshots.push(file);
+    }
 
     const fullContent = isCode ? readFile(file) : null;
     const fullLines = typeof fullContent === "string" ? fullContent.split(/\r?\n/) : [];
     const fileHasSuspend = typeof fullContent === "string" && /\bsuspend\s+fun\b/.test(fullContent);
     const fileHasSingleton = typeof fullContent === "string" && /@Singleton\b/.test(fullContent);
+    const fileHasSerializedName = typeof fullContent === "string" && /@SerializedName\b/.test(fullContent);
+    let flaggedGsonNullRiskInFile = false;
+    let flaggedMigrationSemanticInFile = false;
 
     let addedTestsInFile = 0;
 
@@ -470,6 +569,50 @@ export function auditDiff({
             message: "`GlobalScope` added; breaks structured concurrency and risks memory leaks."
           });
         }
+        if (/^\s*internal\s+interface\s+\w+/.test(text) && !hasPrecedingComment(fullLines, line, 5)) {
+          warnings.push({
+            rule: "INTERNAL_CONTRACT_KDOC_MISSING",
+            file,
+            line,
+            message: "New/modified `internal interface` lacks concise KDoc explaining its contract."
+          });
+        }
+        if (
+          /\bconst\s+val\s+[A-Z0-9_]*(?:_MS|_TIMEOUT\w*|_DELAY\w*|_AGE_MS)\b/.test(text) &&
+          !text.includes("//") &&
+          !hasPrecedingComment(fullLines, line, 3)
+        ) {
+          warnings.push({
+            rule: "UNEXPLAINED_TIMING_CONSTANT",
+            file,
+            line,
+            message: "Timing/timeout constant added without a brief inline or preceding rationale comment."
+          });
+        }
+        if (
+          (isResponseDtoFile || fileHasSerializedName) &&
+          !flaggedGsonNullRiskInFile &&
+          /\bval\s+\w+\s*:\s*(?:String|List<|Map<|Set<|[A-Z]\w+)(?!\?)/.test(text) &&
+          !/:\s*(?:Int|Long|Double|Float|Boolean|Short|Byte|Char)\b/.test(text)
+        ) {
+          flaggedGsonNullRiskInFile = true;
+          warnings.push({
+            rule: "DTO_NON_NULL_GSON_RISK",
+            file,
+            line,
+            message: "Gson DTO declares non-nullable reference field(s); verify runtime null-safety when backend omits optional JSON keys."
+          });
+        }
+        if (!flaggedMigrationSemanticInFile && /\bMigration\s*\(\s*\d+\s*,\s*\d+\s*\)/.test(text)) {
+          flaggedMigrationSemanticInFile = true;
+          roomMigrationChanged = true;
+          warnings.push({
+            rule: "ROOM_MIGRATION_SEMANTIC_CHECK",
+            file,
+            line,
+            message: "Room `Migration` added/modified; verify not only SQL schema parity, but also semantic/unit compatibility of legacy pre-migration rows."
+          });
+        }
         if (isDesignSystemFile) {
           if (/\b(?:[1-9]|1[01])\.sp\b/.test(text)) {
             warnings.push({
@@ -574,10 +717,19 @@ export function auditDiff({
     }
   }
 
+  const pitestTargets = computePitestTargets(entries, readFile, repoDir);
+  const manifest = {
+    pitestRequired: pitestTargets.length > 0,
+    pitestTargets,
+    snapshotVisualAuditRequired: changedSnapshots.sort(),
+    roomMigrationChanged
+  };
+
   return {
     blockers,
     warnings,
     preExistingInfo,
+    manifest,
     stats: {
       filesAudited: entries.length,
       addedLines: totalAddedLines,
@@ -658,6 +810,24 @@ function formatTextReport(result, sha, baseRef) {
   out.push(`BLOCKERS=${result.blockers.length}`);
   out.push(`WARNINGS=${result.warnings.length}`);
   out.push(`PRE_EXISTING_INFO=${result.preExistingInfo.length}`);
+  if (result.manifest) {
+    out.push(`PITEST_REQUIRED=${result.manifest.pitestRequired}`);
+    if (result.manifest.pitestRequired) {
+      const targetSummary = result.manifest.pitestTargets
+        .map((t) => `${t.module}::${t.targets.join(",")}`)
+        .join(" ; ");
+      out.push(`PITEST_TARGETS=${targetSummary}`);
+    }
+    out.push(`SNAPSHOT_VISUAL_AUDIT_REQUIRED=${result.manifest.snapshotVisualAuditRequired.length}`);
+    out.push(`ROOM_MIGRATION_CHANGED=${result.manifest.roomMigrationChanged}`);
+  }
+
+  if (result.manifest && result.manifest.snapshotVisualAuditRequired.length > 0) {
+    out.push("\n[SNAPSHOT VISUAL AUDIT REQUIRED]");
+    for (const png of result.manifest.snapshotVisualAuditRequired) {
+      out.push(`- ${png}`);
+    }
+  }
 
   if (result.blockers.length > 0) {
     out.push("\n[BLOCKERS]");
@@ -735,6 +905,7 @@ function runCli() {
       }
     },
     lintIssues,
+    repoDir: cwd,
     maxTestsPerClass: args.maxTestsPerClass,
     maxAddedTests: args.maxAddedTests
   });
