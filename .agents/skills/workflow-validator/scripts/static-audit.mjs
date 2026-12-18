@@ -234,13 +234,100 @@ function hasPrecedingComment(fullLines, line1Based, maxLookback = 4) {
 function readPitestEnabled(repoDir) {
   if (!repoDir) return false;
   const propsPath = path.join(repoDir, "gradle.properties");
-  if (!fs.existsSync(propsPath)) return false;
+  if (!fs.existsSync(propsPath)) return true;
   try {
     const content = fs.readFileSync(propsPath, "utf8");
-    return /^\s*pitest\.enabled\s*=\s*true\s*$/im.test(content);
+    return !/^\s*pitest\.enabled\s*=\s*false\s*$/im.test(content);
   } catch {
-    return false;
+    return true;
   }
+}
+
+const KOTLIN_PRIMITIVES = new Set([
+  "Int",
+  "Long",
+  "Double",
+  "Float",
+  "Boolean",
+  "Short",
+  "Byte",
+  "Char"
+]);
+
+export function hasNonNullableReferenceField(text) {
+  if (!text || typeof text !== "string") return false;
+  const re = /\bval\s+\w+\s*:\s*/g;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    let idx = match.index + match[0].length;
+    const baseMatch = text.slice(idx).match(/^([A-Z][A-Za-z0-9_.]*)/);
+    if (!baseMatch) continue;
+    const baseType = baseMatch[1].split(".").pop();
+    idx += baseMatch[0].length;
+
+    // Consume balanced generic type arguments (e.g. List<String>, Map<String, List<Int>>)
+    if (text[idx] === "<") {
+      let depth = 0;
+      while (idx < text.length) {
+        const ch = text[idx];
+        if (ch === "<") depth += 1;
+        else if (ch === ">") {
+          depth -= 1;
+          idx += 1;
+          if (depth === 0) break;
+          continue;
+        }
+        idx += 1;
+      }
+    }
+
+    while (idx < text.length && /\s/.test(text[idx])) idx += 1;
+    const isNullable = text[idx] === "?";
+    if (!isNullable && !KOTLIN_PRIMITIVES.has(baseType)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findRoomMigrationRanges(fullLines) {
+  if (!Array.isArray(fullLines) || fullLines.length === 0) return [];
+  const ranges = [];
+  for (let i = 0; i < fullLines.length; i += 1) {
+    if (!/\bMigration\s*\(\s*\d+\s*,\s*\d+\s*\)/.test(fullLines[i])) continue;
+    let depth = 0;
+    let opened = false;
+    let endIdx = i;
+    for (let j = i; j < fullLines.length; j += 1) {
+      const lineStr = fullLines[j];
+      let inString = false;
+      for (let k = 0; k < lineStr.length; k += 1) {
+        const ch = lineStr[k];
+        if (!inString && ch === "/" && lineStr[k + 1] === "/") break;
+        if (ch === '"' && lineStr[k - 1] !== "\\") {
+          inString = !inString;
+          continue;
+        }
+        if (inString) continue;
+        if (ch === "{") {
+          depth += 1;
+          opened = true;
+        } else if (ch === "}") {
+          depth -= 1;
+        }
+      }
+      endIdx = j;
+      if (opened && depth <= 0) break;
+      if (!opened && j - i >= 3) break;
+    }
+    ranges.push({ start: i + 1, end: endIdx + 1 });
+    i = endIdx;
+  }
+  return ranges;
+}
+
+function rangesOverlap(a, b) {
+  return a.start <= b.end && b.start <= a.end;
 }
 
 function isPureJvmPitestModule(repoDir, moduleRoot) {
@@ -354,8 +441,24 @@ export function auditDiff({
     const fileHasSuspend = typeof fullContent === "string" && /\bsuspend\s+fun\b/.test(fullContent);
     const fileHasSingleton = typeof fullContent === "string" && /@Singleton\b/.test(fullContent);
     const fileHasSerializedName = typeof fullContent === "string" && /@SerializedName\b/.test(fullContent);
+    const migrationRanges = isKotlin && isMainSource ? findRoomMigrationRanges(fullLines) : [];
     let flaggedGsonNullRiskInFile = false;
     let flaggedMigrationSemanticInFile = false;
+
+    if (migrationRanges.length > 0 && entry.hunkRanges.some((h) => migrationRanges.some((m) => rangesOverlap(h, m)))) {
+      flaggedMigrationSemanticInFile = true;
+      roomMigrationChanged = true;
+      const hitLine =
+        entry.addedLines.find((al) => migrationRanges.some((m) => al.line >= m.start && al.line <= m.end))?.line ||
+        entry.hunkRanges.find((h) => migrationRanges.some((m) => rangesOverlap(h, m)))?.start ||
+        migrationRanges[0].start;
+      warnings.push({
+        rule: "ROOM_MIGRATION_SEMANTIC_CHECK",
+        file,
+        line: hitLine,
+        message: "Room `Migration` added/modified; verify not only SQL schema parity, but also semantic/unit compatibility of legacy pre-migration rows."
+      });
+    }
 
     let addedTestsInFile = 0;
 
@@ -592,8 +695,7 @@ export function auditDiff({
         if (
           (isResponseDtoFile || fileHasSerializedName) &&
           !flaggedGsonNullRiskInFile &&
-          /\bval\s+\w+\s*:\s*(?:String|List<|Map<|Set<|[A-Z]\w+)(?!\?)/.test(text) &&
-          !/:\s*(?:Int|Long|Double|Float|Boolean|Short|Byte|Char)\b/.test(text)
+          hasNonNullableReferenceField(text)
         ) {
           flaggedGsonNullRiskInFile = true;
           warnings.push({

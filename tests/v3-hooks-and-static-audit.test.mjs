@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   auditDiff,
+  findRoomMigrationRanges,
+  hasNonNullableReferenceField,
   parseLintXml,
   parseUnifiedDiff
 } from "../.agents/skills/workflow-validator/scripts/static-audit.mjs";
@@ -606,6 +608,68 @@ describe("v3.0 Deterministic static-audit.mjs Matrix", () => {
       assert.ok(warningRules.includes("UNEXPLAINED_TIMING_CONSTANT"), `Missing UNEXPLAINED_TIMING_CONSTANT: ${warningRules}`);
       assert.ok(warningRules.includes("INTERNAL_CONTRACT_KDOC_MISSING"), `Missing INTERNAL_CONTRACT_KDOC_MISSING: ${warningRules}`);
       assert.ok(warningRules.includes("ROOM_MIGRATION_SEMANTIC_CHECK"), `Missing ROOM_MIGRATION_SEMANTIC_CHECK: ${warningRules}`);
+
+      // Regression 1: PITest defaults to enabled when gradle.properties omits pitest.enabled, and disables only on explicit false
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "org.gradle.jvmargs=-Xmx2048m\n", "utf8");
+      const defaultEnabled = auditDiff({
+        entries,
+        repoDir: tmpRepo,
+        readFile: (rel) => {
+          const full = path.join(tmpRepo, rel);
+          return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        }
+      });
+      assert.equal(defaultEnabled.manifest.pitestRequired, true, "Omitting pitest.enabled must match Gradle default (enabled)");
+
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "pitest.enabled=false\n", "utf8");
+      const explicitDisabled = auditDiff({
+        entries,
+        repoDir: tmpRepo,
+        readFile: (rel) => {
+          const full = path.join(tmpRepo, rel);
+          return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        }
+      });
+      assert.equal(explicitDisabled.manifest.pitestRequired, false, "Explicit pitest.enabled=false must disable PITEST_REQUIRED");
+
+      // Regression 2: Nullable reference & generic DTO fields must NOT trigger DTO_NON_NULL_GSON_RISK
+      assert.equal(hasNonNullableReferenceField("val name: String?"), false);
+      assert.equal(hasNonNullableReferenceField("val items: List<String>?"), false);
+      assert.equal(hasNonNullableReferenceField("val nested: Map<String, List<Int>>?"), false);
+      assert.equal(hasNonNullableReferenceField("val count: Int, val temp: Double"), false);
+      assert.equal(hasNonNullableReferenceField("val name: String"), true);
+      assert.equal(hasNonNullableReferenceField("val items: List<String>"), true);
+      assert.equal(hasNonNullableReferenceField("data class Dto(val ok: String?, val bad: Coordinates)"), true);
+
+      // Regression 3: Editing ONLY the SQL body inside an existing Migration(3, 4) block must still trigger ROOM_MIGRATION_CHANGED
+      const migrationFullContent = [
+        "package com.demo.db",
+        "val MIGRATION_3_4 = object : Migration(3, 4) {",
+        "    override fun migrate(db: SupportSQLiteDatabase) {",
+        "        db.execSQL(\"ALTER TABLE CityWeather ADD COLUMN rainWindowHours INTEGER DEFAULT NULL\")",
+        "        db.execSQL(\"UPDATE CityWeather SET temperature = ROUND((temperature * 10.0) - 273.15, 1)\")",
+        "    }",
+        "}"
+      ].join("\n") + "\n";
+      const ranges = findRoomMigrationRanges(migrationFullContent.split("\n"));
+      assert.deepEqual(ranges, [{ start: 2, end: 7 }]);
+
+      const bodyOnlyDiff = [
+        "diff --git a/app/src/main/java/com/demo/db/Migrations.kt b/app/src/main/java/com/demo/db/Migrations.kt",
+        "--- a/app/src/main/java/com/demo/db/Migrations.kt",
+        "+++ b/app/src/main/java/com/demo/db/Migrations.kt",
+        "@@ -4,0 +5,1 @@",
+        "+        db.execSQL(\"UPDATE CityWeather SET temperature = ROUND((temperature * 10.0) - 273.15, 1)\")"
+      ].join("\n");
+      const bodyOnlyAudit = auditDiff({
+        entries: parseUnifiedDiff(bodyOnlyDiff),
+        readFile: () => migrationFullContent
+      });
+      assert.equal(bodyOnlyAudit.manifest.roomMigrationChanged, true, "Body-only migration edit must set ROOM_MIGRATION_CHANGED=true");
+      assert.ok(
+        bodyOnlyAudit.warnings.some((w) => w.rule === "ROOM_MIGRATION_SEMANTIC_CHECK"),
+        "Body-only migration edit must emit ROOM_MIGRATION_SEMANTIC_CHECK"
+      );
     } finally {
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
