@@ -33,6 +33,53 @@ export function normalizePath(p) {
     .replace(/^\.\/+/, "");
 }
 
+function unquoteGitPath(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  let s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    s = s.slice(1, -1);
+    const bytes = [];
+    for (let i = 0; i < s.length; i += 1) {
+      if (s[i] === "\\" && i + 1 < s.length) {
+        const oct = s.slice(i + 1, i + 4).match(/^[0-7]{3}/);
+        if (oct) {
+          bytes.push(Number.parseInt(oct[0], 8));
+          i += 3;
+          continue;
+        }
+        const esc = s[i + 1];
+        const map = { n: 10, r: 13, t: 9, '"': 34, "\\": 92 };
+        if (esc in map) {
+          bytes.push(map[esc]);
+          i += 1;
+          continue;
+        }
+      }
+      const chunk = Buffer.from(s[i], "utf8");
+      for (const b of chunk) bytes.push(b);
+    }
+    s = Buffer.from(bytes).toString("utf8");
+  }
+  return normalizePath(s.replace(/^[ab]\//, ""));
+}
+
+function parseDiffHeaderTarget(rawLine) {
+  const body = rawLine.slice("diff --git ".length).trim();
+  if (!body) return "";
+  // Handle quoted or unquoted paths: "a/..." "b/..." or a/... b/...
+  if (body.endsWith('"')) {
+    let i = body.length - 2;
+    while (i >= 0) {
+      if (body[i] === '"' && body[i - 1] !== "\\") {
+        return unquoteGitPath(body.slice(i));
+      }
+      i -= 1;
+    }
+  }
+  const m = body.match(/^a\/(.+?) b\/(.+)$/);
+  return m ? normalizePath(m[2]) : "";
+}
+
 export function parseUnifiedDiff(diffText) {
   const entries = [];
   if (!diffText || typeof diffText !== "string") {
@@ -45,12 +92,12 @@ export function parseUnifiedDiff(diffText) {
 
   for (const rawLine of lines) {
     if (rawLine.startsWith("diff --git ")) {
-      const m = rawLine.match(/^diff --git a\/(.+?) b\/(.+)$/);
       current = {
-        file: m ? normalizePath(m[2]) : "",
+        file: parseDiffHeaderTarget(rawLine),
         status: "M",
         addedLines: [],
-        hunkRanges: []
+        hunkRanges: [],
+        deletionLines: []
       };
       entries.push(current);
       newLineNum = 0;
@@ -67,8 +114,11 @@ export function parseUnifiedDiff(diffText) {
       current.status = "D";
       continue;
     }
-    if (rawLine.startsWith("+++ b/")) {
-      current.file = normalizePath(rawLine.slice(6).trim());
+    if (rawLine.startsWith("+++ ")) {
+      const target = rawLine.slice(4).trim();
+      if (target !== "/dev/null") {
+        current.file = unquoteGitPath(target);
+      }
       continue;
     }
     if (rawLine.startsWith("@@ ")) {
@@ -79,6 +129,8 @@ export function parseUnifiedDiff(diffText) {
         newLineNum = start;
         if (count > 0) {
           current.hunkRanges.push({ start, end: start + count - 1 });
+        } else {
+          current.deletionLines.push(start);
         }
       }
       continue;
@@ -237,7 +289,7 @@ function readPitestEnabled(repoDir) {
   if (!fs.existsSync(propsPath)) return true;
   try {
     const content = fs.readFileSync(propsPath, "utf8");
-    return !/^\s*pitest\.enabled\s*=\s*false\s*$/im.test(content);
+    return !/^\s*pitest\.enabled\s*[:=]\s*false\s*$/im.test(content);
   } catch {
     return true;
   }
@@ -330,6 +382,13 @@ function rangesOverlap(a, b) {
   return a.start <= b.end && b.start <= a.end;
 }
 
+function stripGradleComments(content) {
+  if (!content) return "";
+  return content
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\r\n]*/g, "");
+}
+
 function isPureJvmPitestModule(repoDir, moduleRoot) {
   if (!repoDir || !moduleRoot) return false;
   const candidates = [
@@ -339,15 +398,48 @@ function isPureJvmPitestModule(repoDir, moduleRoot) {
   for (const buildFile of candidates) {
     if (!fs.existsSync(buildFile)) continue;
     try {
-      const content = fs.readFileSync(buildFile, "utf8");
-      const isAndroid = /com\.android\.|android\.application|android\.library/i.test(content);
-      const hasPitest = /pitest/i.test(content);
-      return !isAndroid && hasPitest;
+      const code = stripGradleComments(fs.readFileSync(buildFile, "utf8"));
+      const isAndroid = /com\.android\.|android\.application|android\.library/i.test(code);
+      const hasAppliedPitestPlugin =
+        /\b(?:alias\s*\([^)]*pitest[^)]*\)|id\s*(?:\(\s*["'][^"']*pitest[^"']*["']\s*\)|\s+["'][^"']*pitest[^"']*["'])|apply\s*\(\s*plugin\s*=\s*["'][^"']*pitest[^"']*["']\s*\)|apply\s+plugin\s*:\s*["'][^"']*pitest[^"']*["'])/i.test(
+          code
+        );
+      return !isAndroid && hasAppliedPitestPlugin;
     } catch {
       return false;
     }
   }
   return false;
+}
+
+export function extractTopLevelKotlinTypes(content) {
+  if (!content || typeof content !== "string") return [];
+  const names = new Set();
+  const stripped = content.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  let depth = 0;
+  for (const rawLine of stripped.split(/\r?\n/)) {
+    const codeLine = rawLine.replace(/\/\/.*$/, "");
+    if (depth === 0) {
+      const m = codeLine.match(
+        /^\s*(?:(?:public|internal|private|abstract|open|final|sealed|data|enum|value|inline|annotation|expect|actual)\s+)*(?:class|object|interface)\s+([A-Za-z_][A-Za-z0-9_]*)\b/
+      );
+      if (m) {
+        names.add(m[1]);
+      }
+    }
+    let inString = false;
+    for (let i = 0; i < codeLine.length; i += 1) {
+      const ch = codeLine[i];
+      if (ch === '"' && codeLine[i - 1] !== "\\") {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === "{") depth += 1;
+      else if (ch === "}" && depth > 0) depth -= 1;
+    }
+  }
+  return Array.from(names);
 }
 
 function computePitestTargets(entries, readFile, repoDir) {
@@ -370,16 +462,18 @@ function computePitestTargets(entries, readFile, repoDir) {
 
     const fullContent = readFile(entry.file);
     if (typeof fullContent !== "string") continue;
-    // Skip pure interfaces/data-only files only? No — let PITest + Validator decision tree handle them,
-    // except skip pure Retrofit/DAO interface-only files with zero method bodies or companion logic
     const pkgMatch = fullContent.match(/^\s*package\s+([\w.]+)/m);
-    if (!pkgMatch) continue;
+    const pkgPrefix = pkgMatch ? `${pkgMatch[1]}.` : "";
     const fileBase = path.basename(entry.file, ".kt");
-    const glob = `${pkgMatch[1]}.${fileBase}*`;
+
     if (!targetsByModule.has(gradleModule)) {
       targetsByModule.set(gradleModule, new Set());
     }
-    targetsByModule.get(gradleModule).add(glob);
+    const targetSet = targetsByModule.get(gradleModule);
+    targetSet.add(`${pkgPrefix}${fileBase}*`);
+    for (const typeName of extractTopLevelKotlinTypes(fullContent)) {
+      targetSet.add(`${pkgPrefix}${typeName}*`);
+    }
   }
 
   return Array.from(targetsByModule.entries()).map(([module, globs]) => ({
@@ -445,11 +539,18 @@ export function auditDiff({
     let flaggedGsonNullRiskInFile = false;
     let flaggedMigrationSemanticInFile = false;
 
-    if (migrationRanges.length > 0 && entry.hunkRanges.some((h) => migrationRanges.some((m) => rangesOverlap(h, m)))) {
+    const deletionLines = Array.isArray(entry.deletionLines) ? entry.deletionLines : [];
+    const migrationTouchedByHunk =
+      migrationRanges.length > 0 &&
+      (entry.hunkRanges.some((h) => migrationRanges.some((m) => rangesOverlap(h, m))) ||
+        deletionLines.some((dl) => migrationRanges.some((m) => dl >= m.start && dl < m.end)));
+
+    if (migrationTouchedByHunk) {
       flaggedMigrationSemanticInFile = true;
       roomMigrationChanged = true;
       const hitLine =
         entry.addedLines.find((al) => migrationRanges.some((m) => al.line >= m.start && al.line <= m.end))?.line ||
+        deletionLines.find((dl) => migrationRanges.some((m) => dl >= m.start && dl < m.end)) ||
         entry.hunkRanges.find((h) => migrationRanges.some((m) => rangesOverlap(h, m)))?.start ||
         migrationRanges[0].start;
       warnings.push({
@@ -974,8 +1075,19 @@ function runCli() {
   const baseRef = args.base || "HEAD~1";
   let diffText = "";
   try {
-    // Compare baseRef against working tree (includes both committed and staged/unstaged edits)
-    diffText = git(["diff", "--unified=0", "--no-color", baseRef]);
+    // Compare baseRef against working tree (force canonical a/b prefixes and unquoted UTF-8 paths)
+    diffText = git([
+      "-c",
+      "core.quotepath=false",
+      "-c",
+      "diff.noprefix=false",
+      "diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--unified=0",
+      "--no-color",
+      baseRef
+    ]);
   } catch (err) {
     process.stderr.write(`static-audit.mjs error: failed to compute git diff against '${baseRef}': ${err.message}\n`);
     process.exit(2);
