@@ -56,11 +56,11 @@ Create an ordered step-by-step checklist following the project's Clean Architect
 ### 2.8 Execution Complexity Assessment (Sole Owner)
 After inspecting the real codebase and completing the layer breakdown, determine the feature's execution complexity for the downstream autonomous loop (`Implementer ⇄ Validator`, Stages 2–5) using this objective rubric:
 * **`low`**: Isolated change in a single layer/module (e.g. retiring dead screens/routes/strings, localized UseCase or mapper adjustment, static config), zero new reactive state/concurrency/schema migrations, minimal regression risk. Eligible for Fast Path validation when no UI/navigation/state contract changes.
-  - *Execution Model Guidance*: Safe to switch the active chat model to a fast/mid-tier model before approving Stages 2–5.
+  - *Execution Model Guidance*: Safe to switch the active chat model to a fast/`Medium` model before approving Stages 2–5 (Fast Path eligible).
 * **`medium`**: Bounded feature slice (e.g. single screen/flow or contained refactor) following established repository patterns (DI, passive ViewModel, Compose hoisting, `SavedStateHandle`), moderate verification scope.
-  - *Execution Model Guidance*: Safe to switch to a mid-tier model before approving Stages 2–5 (or keep top-tier for extra margin).
+  - *Execution Model Guidance*: When touching Room migrations, UI, or new network/domain contracts, recommend keeping **`High`** throughout Block 2 (since `Model: "inherit"` governs both Implementer and Validator), **or** enabling optional 3-Block mode (`require_review_after: ["planner", "implementer"]`) to run Implementer on `Medium` and switch back to **`High`** before Validator.
 * **`high`**: Cross-layer contract or schema changes (Room migrations, core domain/error hierarchy), complex state/concurrency/ViewModel unification, multi-theme/adaptive/deep-link runtime complexity, or novel architectural patterns with high regression risk.
-  - *Execution Model Guidance*: Keep a top-tier model throughout the autonomous Stages 2–5 execution loop.
+  - *Execution Model Guidance*: Keep a top-tier / **`High`** chat model throughout the entire `Implementer ⇄ Validator` loop (or use 3-Block mode strictly for Implementer while keeping **`High`** for Validator).
 
 Persist `"complexity": "low" | "medium" | "high"` into the feature's entry in `feature_list.json` (in both Backlog Mode and Standalone Mode) before finishing Phase 3.
 

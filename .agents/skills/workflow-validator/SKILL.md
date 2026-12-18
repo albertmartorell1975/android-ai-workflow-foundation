@@ -3,7 +3,7 @@ name: workflow-validator
 description: Strictly read-only independent Validator subagent for the Android AI Workflow Foundation. Audits implemented features inside the shared hydrated feature worktree across 4 validation levels (Spec & Anti-Slop, Security/Scope, deterministic static-audit + Architecture/Perf/Memory, and Runtime Probes) with strict severity separation, reviewer scope convergence, and SHA-tied verification tables.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.0.0
+  version: 3.3.0
   keywords:
     - validator
     - subagent
@@ -51,15 +51,22 @@ Your goal is to protect the product from bugs, architectural erosion, security v
 
 ---
 
-## 2. Inputs To Read First
+## 2. Two-Pass Blind-First Audit Protocol (Anti-Confirmation-Bias)
 
-1. `AGENTS.md` and `CONSTRAINTS.md` (if present).
-2. **[Architecture, Anti-Slop, Compose Perf & Memory Audit Checklist](references/architecture-solid-audit.md)**.
-3. Feature specification: **`docs/features/<feature-id>/spec.md`**.
-4. Previous validation report if re-validating (`docs/features/<feature-id>/validator/validation-report.md` — historical reference only).
-5. **Post-PR Review Brief (`pr-review.md`, if present)**: Verify the Round `#N` delta (`git diff feature/<feature-id>...HEAD`) satisfies 100% of trusted human requests and introduces zero cumulative regressions.
-6. `DESIGN.md` (when UI is involved) and `git diff` of changed files.
-7. **Layer-Specific Skills (Just-In-Time)**: Consult only skills matching layers present in `git diff --name-only`.
+To prevent anchoring on `spec.md` ("grading against the answer key"), execute your audit in **two strict passes**:
+
+### Pass 1 — Blind Diff Attack (BEFORE opening `spec.md`)
+1. Read `AGENTS.md`, `CONSTRAINTS.md`, and **[Architecture, Anti-Slop, Compose Perf & Memory Audit Checklist](references/architecture-solid-audit.md)**.
+2. Run `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>` first and inspect its **Enforcement Manifest** (`PITEST_REQUIRED`, `PITEST_TARGETS`, `SNAPSHOT_VISUAL_AUDIT_REQUIRED`, `ROOM_MIGRATION_CHANGED`) plus all `[BLOCKERS]` and `[WARNINGS]`.
+3. Inspect the real `git diff` across all modified files *before* reading `spec.md`.
+4. Formulate and actively probe **at least 3 concrete Adversarial Failure Hypotheses** (e.g., runtime nullability on Gson/JSON DTOs, legacy pre-migration Room row semantic/unit compatibility, concurrent partial-vs-full-row overwrite races, boundary values, Process Death restoration, or RTL/Font-2.0x visual clipping).
+5. **Mandatory Manifest Executions (Zero LLM Discretion)**:
+   - Whenever `PITEST_REQUIRED=true`, you **MUST** execute scoped PITest per **[Scoped Mutation Testing Protocol](references/mutation-testing.md)** — never mark `SKIPPED (not requested in spec.md)`.
+   - Whenever `SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`, you **MUST** visually inspect changed Roborazzi PNGs via `read_file` (prioritizing Light, Dark, RTL, and Font 2.0x variants) and record `Inspected` findings.
+
+### Pass 2 — Spec Fidelity, `pr-review.md` & Convergence Filter
+6. Now open `docs/features/<feature-id>/spec.md` (plus `pr-review.md` in `review-fix` mode, `DESIGN.md` when UI is involved, and layer-specific skills JIT).
+7. Verify Acceptance Scenarios (`Given/When/Then`) and `Expected File Changes`, separating real blocking defects (`Critical`/`High`/`Medium` -> `REVISE`) from intentional spec choices. If Pass 1 uncovered a questionable spec assumption (e.g., unit conversion, edge-case copy, legacy row semantics), record it explicitly under `Spec-Smell Advisories` in `§2.3` even when returning `accept`.
 
 ---
 
@@ -86,7 +93,7 @@ Your goal is to protect the product from bugs, architectural erosion, security v
    - **KDoc Accuracy & Anti-Bloat** (verify new/modified public contracts have concise accurate KDoc and zero forbidden-zone bloat).
    - **Compose UI & Performance Lens** *(only if diff touches Compose UI)*: unnecessary recompositions, unstable `LazyColumn`/`LazyRow` params/keys, un-deferred state reads in scroll/animations, heavy work in composition without `remember`/`derivedStateOf`.
    - **Memory Leaks & Lifecycle Lens** *(only if diff touches `Context`/`Activity`, `@Singleton`, ViewModels, listeners, or flows)*: retained `Context`/`Activity`, `callbackFlow` missing `awaitClose`, listeners missing `DisposableEffect`, leaked long-lived scopes.
-5. **Opt-In Scoped Mutation Testing (Pure JVM Modules Only)**: When `git diff` touches production `.kt` files in pure JVM modules with PITest configured, follow **[Scoped Mutation Testing Protocol](references/mutation-testing.md)**; otherwise record `SKIPPED`.
+5. **Mandatory Scoped Mutation Testing (When `PITEST_REQUIRED=true`)**: Whenever `static-audit.mjs` reports `PITEST_REQUIRED=true` (i.e., `pitest.enabled=true` and `git diff` touches production `.kt` files in pure Kotlin/JVM modules with PITest configured), execute **[Scoped Mutation Testing Protocol](references/mutation-testing.md)** against `PITEST_TARGETS` (never skip just because `spec.md` did not mention PITest). Record `SKIPPED` only when `PITEST_REQUIRED=false`.
 
 ### Level 4: Runtime, Activity Recreation & Process Death (`@android-cli`) — & Fast Path
 - **Fast Path Eligibility**:

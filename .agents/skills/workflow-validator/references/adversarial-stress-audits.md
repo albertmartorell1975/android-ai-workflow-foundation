@@ -20,9 +20,12 @@ Apply every check relevant to the layers modified in `git diff`, and record conc
 - **Compose Performance *(conditional — UI diffs only)***: No un-memoized heavy work in composition, stable keys in `LazyColumn`/`LazyRow`, deferred state reads in scroll/animation modifiers.
 - **Memory Leaks *(conditional — `Context`/Singleton/listener/flow diffs only)***: Zero `Activity`/`View`/non-App `Context` retention in ViewModels or `@Singleton`, `callbackFlow` paired with `awaitClose`, UI listeners paired with `DisposableEffect`.
 
-## 4. Edge-Case & Contract Probing
-- Probe empty/huge lists, blank inputs, offline/timeout/401/5xx errors, malformed JSON, duplicate IDs, division by zero, and locale (`ca`/`es`) text overflow where relevant to the diff.
-- Confirm mocks/fakes in tests faithfully represent production contracts (no tautological mirror tests or source-regex tests).
+## 4. Edge-Case & Contract Probing (Pass-1 Blind-First)
+- **Data & Serialization**: Probe empty/huge lists, blank inputs, offline/timeout/401/5xx errors, malformed JSON, **missing optional JSON keys against non-nullable Kotlin Gson DTO fields**, duplicate IDs, division by zero, and locale (`ca`/`es`) / RTL / Font-2.0x text overflow where relevant to the diff.
+- **Room Migration Data-Semantic Compatibility**: Whenever `ROOM_MIGRATION_CHANGED=true`, do not stop at SQL schema parity — verify whether legacy pre-migration rows carry stale units/scales/defaults that corrupt UI or background workers (e.g., Celsius vs Kelvin, null vs sentinel timestamps) until refreshed.
+- **Concurrent Writer / Partial-Row Overwrite Races**: When new columns join a shared Room entity, verify that unrelated user actions (like toggling a favorite flag) use targeted `UPDATE` statements rather than full-row `@Insert(REPLACE)` that can clobber fresh telemetry written by background workers.
+- **Visual Snapshot Parity**: Whenever `SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`, visually inspect changed Roborazzi PNGs via `read_file` (Light, Dark, RTL, Font 2.0x) to confirm zero clipping, contrast collapse, or unintended visual drift.
+- **Test Integrity**: Confirm mocks/fakes in tests faithfully represent production contracts (no tautological mirror tests or source-regex tests) and execute mandatory scoped PITest whenever `PITEST_REQUIRED=true`.
 
 ## 5. Spec Fidelity & Deterministic Static Audit
 - Compare `Expected File Changes`, signatures, contracts, and named tests in `spec.md` (or `pr-review.md` in `review-fix` mode) against the real `git diff`.

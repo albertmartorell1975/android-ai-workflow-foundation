@@ -31,7 +31,7 @@ Return this structured evaluation directly to **`workflow-orchestrator`** (which
 - Escalate non-converging loops or disproportionate diff growth to the human developer.
 
 ### Verdict Rules
-- **`accept`**: Zero `Critical`, `High`, or `Medium` findings; SHA-tied `Verification & Edge-Case Audit` table (§3.2) populated with honest `Executed`/`Inspected`/`Inferred`/`Pending` statuses; Level 4 Matrix (§3.3) populated when Level 4 ran on stateful UI.
+- **`accept`**: Zero `Critical`, `High`, or `Medium` findings; SHA-tied `Verification & Edge-Case Audit` table (§3.2) populated with honest `Executed`/`Inspected`/`Inferred`/`Pending` statuses **including >= 3 Pass-1 Blind-First Adversarial Failure Hypotheses each verified as `Executed` or `Inspected`** (never `Pending`); scoped PITest `Executed` for **every** target in `PITEST_TARGETS` whenever `static-audit.mjs` reports `PITEST_REQUIRED=true`; **every** PNG in `SNAPSHOT_VISUAL_AUDIT_REQUIRED` visually `Inspected` via `read_file`; Level 4 Matrix (§3.3) populated when Level 4 ran on stateful UI. *(Orchestrator mechanically rejects `ACCEPT` — bounded by `MAX_COMPLETENESS_RETRIES = 1`, then escalates to `needs_human_review` — if any of these manifest gates are omitted or partial.)*
 - **`revise`**: Fixable blocking findings exist. Include a minimal, surgical `Implementation Repair Brief` (§4).
 - **`block`**: Fundamental architectural/security blocker, wrong feature, missing spec, or unsafe repo state.
 
@@ -77,8 +77,8 @@ Return this structured evaluation directly to **`workflow-orchestrator`** (which
 ### 2.2 Code & Abstractions To Remove (Anti-Slop)
 *(List dead code, speculative wrappers, redundant helpers, or forbidden-zone KDoc that should be deleted/simplified. Write "None — diff is minimal and proportionate." if clean.)*
 
-### 2.3 Follow-ups & Non-Blocking Observations (Low / Out-of-Scope)
-*(Never triggers `REVISE`. Record minor naming/style observations, cross-OS advisories, or out-of-scope follow-ups for human review. Write "None." if genuinely zero.)*
+### 2.3 Follow-ups, Spec-Smell Advisories & Non-Blocking Observations (Low / Out-of-Scope)
+*(Never triggers `REVISE`. Record minor naming/style observations, cross-OS advisories, Pass-1 `Spec-Smell Advisories` where `spec.md` itself may have a blind spot, or out-of-scope follow-ups for human review. Write "None." if genuinely zero.)*
 
 ---
 
@@ -98,12 +98,14 @@ Return this structured evaluation directly to **`workflow-orchestrator`** (which
 
 ---
 
-## 3.2 Verification & Edge-Case Audit (SHA `<short-sha>`) *(Mandatory before `accept`)*
+## 3.2 Verification & Edge-Case Audit (SHA `<short-sha>`) *(Mandatory before `accept` — must include >= 3 Pass-1 Blind-First Adversarial Probes)*
 
-| Check / Edge Case Probed | Verification Type (`Executed` / `Inspected` / `Inferred` / `Pending`) | Result | Concise Evidence |
+| Check / Adversarial Hypothesis Probed | Verification Type (`Executed` / `Inspected` / `Inferred` / `Pending`) | Result | Concise Evidence |
 | :--- | :---: | :---: | :--- |
-| `static-audit.mjs --base <ref>` | `Executed` | `PASS` | `0 blockers, N warnings @ <short-sha>` |
-| `<Concrete edge case / state / perf / memory / Process Death check>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, or runtime proof>` |
+| `static-audit.mjs --base <ref>` | `Executed` | `PASS` | `0 blockers, N warnings, PITEST_REQUIRED=..., SNAPSHOT_VISUAL_AUDIT_REQUIRED=... @ <short-sha>` |
+| `[Pass-1 Hypothesis 1] <Concrete failure mode actively attempted>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, mutation, or runtime proof>` |
+| `[Pass-1 Hypothesis 2] <Concrete failure mode actively attempted>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, mutation, or runtime proof>` |
+| `[Pass-1 Hypothesis 3] <Concrete failure mode actively attempted>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, mutation, or runtime proof>` |
 
 ---
 

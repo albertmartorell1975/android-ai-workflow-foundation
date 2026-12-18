@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 
 import {
   auditDiff,
+  extractTopLevelKotlinTypes,
+  findRoomMigrationRanges,
+  hasNonNullableReferenceField,
   parseLintXml,
   parseUnifiedDiff
 } from "../.agents/skills/workflow-validator/scripts/static-audit.mjs";
@@ -510,6 +513,313 @@ describe("v3.0 Deterministic static-audit.mjs Matrix", () => {
     assert.equal(parsedLint.length, 1);
     assert.equal(parsedLint[0].id, "MissingPermission");
     assert.equal(parsedLint[0].line, 12);
+  });
+
+  test("v3.3 Enforcement Manifest emits PITEST_REQUIRED, SNAPSHOT_VISUAL_AUDIT_REQUIRED, ROOM_MIGRATION_CHANGED, and PR-leak warnings", () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-v33-manifest-"));
+    try {
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "pitest.enabled=true\n", "utf8");
+      fs.mkdirSync(path.join(tmpRepo, "domain/src/main/java/com/demo"), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, "data/src/main/java/com/demo/response"), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, "app/src/main/java/com/demo/db"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpRepo, "domain/build.gradle.kts"),
+        'plugins { id("org.jetbrains.kotlin.jvm"); alias(libs.plugins.demo.jvm.pitest) }\n',
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "data/build.gradle.kts"),
+        'plugins { id("org.jetbrains.kotlin.jvm"); alias(libs.plugins.demo.jvm.pitest) }\n',
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "app/build.gradle.kts"),
+        'plugins { id("com.android.application") }\n',
+        "utf8"
+      );
+
+      const rainWindowSrc = "package com.demo\nenum class RainWindow(val hours: Int) { LAST_HOUR(1) }\n";
+      const dtoSrc = [
+        "package com.demo.response",
+        "import com.google.gson.annotations.SerializedName",
+        "data class WeatherDto(@SerializedName(\"name\") val cityName: String)"
+      ].join("\n") + "\n";
+      const dbSrc = [
+        "package com.demo.db",
+        "private const val FETCH_TIMEOUT_MS = 10_000L",
+        "internal interface FetchCallbacks",
+        "val MIGRATION_3_4 = object : Migration(3, 4) {}"
+      ].join("\n") + "\n";
+
+      fs.writeFileSync(path.join(tmpRepo, "domain/src/main/java/com/demo/RainWindow.kt"), rainWindowSrc);
+      fs.writeFileSync(path.join(tmpRepo, "data/src/main/java/com/demo/response/WeatherDto.kt"), dtoSrc);
+      fs.writeFileSync(path.join(tmpRepo, "app/src/main/java/com/demo/db/Migrations.kt"), dbSrc);
+
+      const diff = [
+        "diff --git a/domain/src/main/java/com/demo/RainWindow.kt b/domain/src/main/java/com/demo/RainWindow.kt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/domain/src/main/java/com/demo/RainWindow.kt",
+        "@@ -0,0 +1,2 @@",
+        "+package com.demo",
+        "+enum class RainWindow(val hours: Int) { LAST_HOUR(1) }",
+        "diff --git a/data/src/main/java/com/demo/response/WeatherDto.kt b/data/src/main/java/com/demo/response/WeatherDto.kt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/data/src/main/java/com/demo/response/WeatherDto.kt",
+        "@@ -0,0 +1,3 @@",
+        "+package com.demo.response",
+        "+import com.google.gson.annotations.SerializedName",
+        "+data class WeatherDto(@SerializedName(\"name\") val cityName: String)",
+        "diff --git a/app/src/main/java/com/demo/db/Migrations.kt b/app/src/main/java/com/demo/db/Migrations.kt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/app/src/main/java/com/demo/db/Migrations.kt",
+        "@@ -0,0 +1,4 @@",
+        "+package com.demo.db",
+        "+private const val FETCH_TIMEOUT_MS = 10_000L",
+        "+internal interface FetchCallbacks",
+        "+val MIGRATION_3_4 = object : Migration(3, 4) {}",
+        "diff --git a/app/src/test/snapshots/Component.Light.png b/app/src/test/snapshots/Component.Light.png",
+        "new file mode 100644",
+        "Binary files /dev/null and b/app/src/test/snapshots/Component.Light.png differ"
+      ].join("\n");
+
+      const entries = parseUnifiedDiff(diff);
+      const result = auditDiff({
+        entries,
+        repoDir: tmpRepo,
+        readFile: (rel) => {
+          const full = path.join(tmpRepo, rel);
+          return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        }
+      });
+
+      assert.equal(result.blockers.length, 0);
+      assert.equal(result.manifest.pitestRequired, true);
+      assert.deepEqual(
+        result.manifest.pitestTargets.map((t) => `${t.module}::${t.targets.join(",")}`).sort(),
+        [":data::com.demo.response.WeatherDto*", ":domain::com.demo.RainWindow*"]
+      );
+      assert.deepEqual(result.manifest.snapshotVisualAuditRequired, ["app/src/test/snapshots/Component.Light.png"]);
+      assert.equal(result.manifest.roomMigrationChanged, true);
+
+      const warningRules = result.warnings.map((w) => w.rule);
+      assert.ok(warningRules.includes("DTO_NON_NULL_GSON_RISK"), `Missing DTO_NON_NULL_GSON_RISK: ${warningRules}`);
+      assert.ok(warningRules.includes("UNEXPLAINED_TIMING_CONSTANT"), `Missing UNEXPLAINED_TIMING_CONSTANT: ${warningRules}`);
+      assert.ok(warningRules.includes("INTERNAL_CONTRACT_KDOC_MISSING"), `Missing INTERNAL_CONTRACT_KDOC_MISSING: ${warningRules}`);
+      assert.ok(warningRules.includes("ROOM_MIGRATION_SEMANTIC_CHECK"), `Missing ROOM_MIGRATION_SEMANTIC_CHECK: ${warningRules}`);
+
+      // Regression 1: PITest defaults to enabled when gradle.properties omits pitest.enabled, and disables only on explicit false
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "org.gradle.jvmargs=-Xmx2048m\n", "utf8");
+      const defaultEnabled = auditDiff({
+        entries,
+        repoDir: tmpRepo,
+        readFile: (rel) => {
+          const full = path.join(tmpRepo, rel);
+          return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        }
+      });
+      assert.equal(defaultEnabled.manifest.pitestRequired, true, "Omitting pitest.enabled must match Gradle default (enabled)");
+
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "pitest.enabled=false\n", "utf8");
+      const explicitDisabled = auditDiff({
+        entries,
+        repoDir: tmpRepo,
+        readFile: (rel) => {
+          const full = path.join(tmpRepo, rel);
+          return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        }
+      });
+      assert.equal(explicitDisabled.manifest.pitestRequired, false, "Explicit pitest.enabled=false must disable PITEST_REQUIRED");
+
+      // Regression 2: Nullable reference & generic DTO fields must NOT trigger DTO_NON_NULL_GSON_RISK
+      assert.equal(hasNonNullableReferenceField("val name: String?"), false);
+      assert.equal(hasNonNullableReferenceField("val items: List<String>?"), false);
+      assert.equal(hasNonNullableReferenceField("val nested: Map<String, List<Int>>?"), false);
+      assert.equal(hasNonNullableReferenceField("val count: Int, val temp: Double"), false);
+      assert.equal(hasNonNullableReferenceField("val name: String"), true);
+      assert.equal(hasNonNullableReferenceField("val items: List<String>"), true);
+      assert.equal(hasNonNullableReferenceField("data class Dto(val ok: String?, val bad: Coordinates)"), true);
+
+      // Regression 3: Editing ONLY the SQL body inside an existing Migration(3, 4) block must still trigger ROOM_MIGRATION_CHANGED
+      const migrationFullContent = [
+        "package com.demo.db",
+        "val MIGRATION_3_4 = object : Migration(3, 4) {",
+        "    override fun migrate(db: SupportSQLiteDatabase) {",
+        "        db.execSQL(\"ALTER TABLE CityWeather ADD COLUMN rainWindowHours INTEGER DEFAULT NULL\")",
+        "        db.execSQL(\"UPDATE CityWeather SET temperature = ROUND((temperature * 10.0) - 273.15, 1)\")",
+        "    }",
+        "}"
+      ].join("\n") + "\n";
+      const ranges = findRoomMigrationRanges(migrationFullContent.split("\n"));
+      assert.deepEqual(ranges, [{ start: 2, end: 7 }]);
+
+      const bodyOnlyDiff = [
+        "diff --git a/app/src/main/java/com/demo/db/Migrations.kt b/app/src/main/java/com/demo/db/Migrations.kt",
+        "--- a/app/src/main/java/com/demo/db/Migrations.kt",
+        "+++ b/app/src/main/java/com/demo/db/Migrations.kt",
+        "@@ -4,0 +5,1 @@",
+        "+        db.execSQL(\"UPDATE CityWeather SET temperature = ROUND((temperature * 10.0) - 273.15, 1)\")"
+      ].join("\n");
+      const bodyOnlyAudit = auditDiff({
+        entries: parseUnifiedDiff(bodyOnlyDiff),
+        readFile: () => migrationFullContent
+      });
+      assert.equal(bodyOnlyAudit.manifest.roomMigrationChanged, true, "Body-only migration edit must set ROOM_MIGRATION_CHANGED=true");
+      assert.ok(
+        bodyOnlyAudit.warnings.some((w) => w.rule === "ROOM_MIGRATION_SEMANTIC_CHECK"),
+        "Body-only migration edit must emit ROOM_MIGRATION_SEMANTIC_CHECK"
+      );
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+
+  test("v3.3 static-audit hardening covers quoted UTF-8 paths, Groovy/comment Gradle parsing, top-level types, deletion bounds, and mnemonic git prefixes", () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-v33-hardening-"));
+    const git = (args) =>
+      execFileSync("git", args, {
+        cwd: tmpRepo,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      }).trim();
+
+    try {
+      // 1. extractTopLevelKotlinTypes + no-package Kotlin files + commented Android plugins + Groovy applied plugin vs dependency-only gradle/plugins
+      assert.deepEqual(
+        extractTopLevelKotlinTypes("class Price\nobject CurrencyRegistry {\n  class Nested\n}\ninterface Formatter\n"),
+        ["Price", "CurrencyRegistry", "Formatter"]
+      );
+
+      fs.mkdirSync(path.join(tmpRepo, "domain/src/main/kotlin"), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, "gradle/plugins/src/main/kotlin"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpRepo, "domain/build.gradle"),
+        '// Do not use com.android.library here\n/* com.android.application */\nplugins {\n  id \'org.jetbrains.kotlin.jvm\'\n  id \'demo.jvm.pitest\'\n}\n',
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "gradle/plugins/build.gradle.kts"),
+        "dependencies {\n  implementation(libs.pitest.gradlePlugin)\n}\n",
+        "utf8"
+      );
+
+      const groovyAndNoPkgDiff = [
+        "diff --git a/domain/src/main/kotlin/Money.kt b/domain/src/main/kotlin/Money.kt",
+        "--- a/domain/src/main/kotlin/Money.kt",
+        "+++ b/domain/src/main/kotlin/Money.kt",
+        "@@ -0,0 +1,2 @@",
+        "+class Price(val cents: Long)",
+        "diff --git a/gradle/plugins/src/main/kotlin/PitestConvention.kt b/gradle/plugins/src/main/kotlin/PitestConvention.kt",
+        "--- a/gradle/plugins/src/main/kotlin/PitestConvention.kt",
+        "+++ b/gradle/plugins/src/main/kotlin/PitestConvention.kt",
+        "@@ -0,0 +1,1 @@",
+        "+class PitestConvention",
+        'diff --git "a/app/src/test/snapshots/Caf\\303\\251.png" "b/app/src/test/snapshots/Caf\\303\\251.png"',
+        "new file mode 100644",
+        'Binary files /dev/null and "b/app/src/test/snapshots/Caf\\303\\251.png" differ'
+      ].join("\n");
+
+      const groovyAudit = auditDiff({
+        entries: parseUnifiedDiff(groovyAndNoPkgDiff),
+        repoDir: tmpRepo,
+        readFile: (rel) =>
+          rel.endsWith("Money.kt") ? "class Price(val cents: Long)\n" : "class PitestConvention\n"
+      });
+      assert.equal(groovyAudit.manifest.pitestRequired, true);
+      assert.deepEqual(groovyAudit.manifest.pitestTargets, [
+        { module: ":domain", targets: ["Money*", "Price*"] }
+      ]);
+      assert.deepEqual(groovyAudit.manifest.snapshotVisualAuditRequired, [
+        "app/src/test/snapshots/Café.png"
+      ]);
+
+      // 3. Colon syntax `pitest.enabled: false` disables PITEST_REQUIRED
+      fs.writeFileSync(path.join(tmpRepo, "gradle.properties"), "pitest.enabled: false\n", "utf8");
+      const colonDisabled = auditDiff({
+        entries: parseUnifiedDiff(groovyAndNoPkgDiff),
+        repoDir: tmpRepo,
+        readFile: (rel) =>
+          rel.endsWith("Money.kt") ? "class Price(val cents: Long)\n" : "class PitestConvention\n"
+      });
+      assert.equal(colonDisabled.manifest.pitestRequired, false);
+
+      // 4. Deletion-only hunk boundaries around existing Room Migration(1, 2)
+      const migContent = [
+        "val MIGRATION_1_2 = object : Migration(1, 2) {",
+        "  override fun migrate(db: SupportSQLiteDatabase) {",
+        "  }",
+        "}",
+        "fun unrelated() {}"
+      ].join("\n");
+
+      const delBefore = [
+        "diff --git a/data/src/main/kotlin/Mig.kt b/data/src/main/kotlin/Mig.kt",
+        "--- a/data/src/main/kotlin/Mig.kt",
+        "+++ b/data/src/main/kotlin/Mig.kt",
+        "@@ -1 +0,0 @@",
+        "-val removedBefore = 1"
+      ].join("\n");
+      assert.equal(
+        auditDiff({ entries: parseUnifiedDiff(delBefore), readFile: () => migContent }).manifest.roomMigrationChanged,
+        false
+      );
+
+      const delAfter = [
+        "diff --git a/data/src/main/kotlin/Mig.kt b/data/src/main/kotlin/Mig.kt",
+        "--- a/data/src/main/kotlin/Mig.kt",
+        "+++ b/data/src/main/kotlin/Mig.kt",
+        "@@ -5 +4,0 @@",
+        "-fun deletedAfterMigration() {}"
+      ].join("\n");
+      assert.equal(
+        auditDiff({ entries: parseUnifiedDiff(delAfter), readFile: () => migContent }).manifest.roomMigrationChanged,
+        false
+      );
+
+      const delInside = [
+        "diff --git a/data/src/main/kotlin/Mig.kt b/data/src/main/kotlin/Mig.kt",
+        "--- a/data/src/main/kotlin/Mig.kt",
+        "+++ b/data/src/main/kotlin/Mig.kt",
+        "@@ -3 +2,0 @@",
+        '-    db.execSQL("UPDATE cities SET temp = temp - 273.15")'
+      ].join("\n");
+      const insideRes = auditDiff({ entries: parseUnifiedDiff(delInside), readFile: () => migContent });
+      assert.equal(insideRes.manifest.roomMigrationChanged, true);
+      assert.ok(insideRes.warnings.some((w) => w.rule === "ROOM_MIGRATION_SEMANTIC_CHECK" && w.line === 2));
+
+      // 5. CLI forces canonical a/b prefixes even under diff.mnemonicPrefix=true and diff.noprefix=true
+      git(["init", "-b", "feature/prefix-test"]);
+      git(["config", "user.email", "test@foundation.local"]);
+      git(["config", "user.name", "Foundation Test"]);
+      git(["config", "diff.mnemonicPrefix", "true"]);
+      git(["config", "diff.noprefix", "true"]);
+      fs.writeFileSync(path.join(tmpRepo, "README.md"), "base\n", "utf8");
+      git(["add", "README.md"]);
+      git(["commit", "-m", "chore: base"]);
+
+      const snapDir = path.join(tmpRepo, "app/src/test/snapshots");
+      fs.mkdirSync(snapDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(snapDir, "WeatherCard.Light.png"),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
+      );
+      git(["add", "app/src/test/snapshots/WeatherCard.Light.png"]);
+
+      const cliRun = spawnSync(
+        process.execPath,
+        [STATIC_AUDIT_SCRIPT, "--base", "feature/prefix-test", "--cwd", tmpRepo, "--json"],
+        { encoding: "utf8" }
+      );
+      assert.equal(cliRun.status, 0, `Expected pass on snapshot-only diff: ${cliRun.stdout} ${cliRun.stderr}`);
+      const cliJson = JSON.parse(cliRun.stdout);
+      assert.deepEqual(cliJson.manifest.snapshotVisualAuditRequired, [
+        "app/src/test/snapshots/WeatherCard.Light.png"
+      ]);
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
   });
 });
 

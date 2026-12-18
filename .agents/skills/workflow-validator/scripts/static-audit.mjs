@@ -33,6 +33,53 @@ export function normalizePath(p) {
     .replace(/^\.\/+/, "");
 }
 
+function unquoteGitPath(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  let s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    s = s.slice(1, -1);
+    const bytes = [];
+    for (let i = 0; i < s.length; i += 1) {
+      if (s[i] === "\\" && i + 1 < s.length) {
+        const oct = s.slice(i + 1, i + 4).match(/^[0-7]{3}/);
+        if (oct) {
+          bytes.push(Number.parseInt(oct[0], 8));
+          i += 3;
+          continue;
+        }
+        const esc = s[i + 1];
+        const map = { n: 10, r: 13, t: 9, '"': 34, "\\": 92 };
+        if (esc in map) {
+          bytes.push(map[esc]);
+          i += 1;
+          continue;
+        }
+      }
+      const chunk = Buffer.from(s[i], "utf8");
+      for (const b of chunk) bytes.push(b);
+    }
+    s = Buffer.from(bytes).toString("utf8");
+  }
+  return normalizePath(s.replace(/^[ab]\//, ""));
+}
+
+function parseDiffHeaderTarget(rawLine) {
+  const body = rawLine.slice("diff --git ".length).trim();
+  if (!body) return "";
+  // Handle quoted or unquoted paths: "a/..." "b/..." or a/... b/...
+  if (body.endsWith('"')) {
+    let i = body.length - 2;
+    while (i >= 0) {
+      if (body[i] === '"' && body[i - 1] !== "\\") {
+        return unquoteGitPath(body.slice(i));
+      }
+      i -= 1;
+    }
+  }
+  const m = body.match(/^a\/(.+?) b\/(.+)$/);
+  return m ? normalizePath(m[2]) : "";
+}
+
 export function parseUnifiedDiff(diffText) {
   const entries = [];
   if (!diffText || typeof diffText !== "string") {
@@ -45,12 +92,12 @@ export function parseUnifiedDiff(diffText) {
 
   for (const rawLine of lines) {
     if (rawLine.startsWith("diff --git ")) {
-      const m = rawLine.match(/^diff --git a\/(.+?) b\/(.+)$/);
       current = {
-        file: m ? normalizePath(m[2]) : "",
+        file: parseDiffHeaderTarget(rawLine),
         status: "M",
         addedLines: [],
-        hunkRanges: []
+        hunkRanges: [],
+        deletionLines: []
       };
       entries.push(current);
       newLineNum = 0;
@@ -67,8 +114,11 @@ export function parseUnifiedDiff(diffText) {
       current.status = "D";
       continue;
     }
-    if (rawLine.startsWith("+++ b/")) {
-      current.file = normalizePath(rawLine.slice(6).trim());
+    if (rawLine.startsWith("+++ ")) {
+      const target = rawLine.slice(4).trim();
+      if (target !== "/dev/null") {
+        current.file = unquoteGitPath(target);
+      }
       continue;
     }
     if (rawLine.startsWith("@@ ")) {
@@ -79,6 +129,8 @@ export function parseUnifiedDiff(diffText) {
         newLineNum = start;
         if (count > 0) {
           current.hunkRanges.push({ start, end: start + count - 1 });
+        } else {
+          current.deletionLines.push(start);
         }
       }
       continue;
@@ -214,10 +266,227 @@ function isPreviewKdoc(fullLines, kdocLine1Based) {
   return false;
 }
 
+function hasPrecedingComment(fullLines, line1Based, maxLookback = 4) {
+  if (!Array.isArray(fullLines) || fullLines.length === 0) return false;
+  let checked = 0;
+  for (let i = line1Based - 2; i >= 0 && checked < maxLookback; i -= 1) {
+    const trimmed = fullLines[i].trim();
+    if (!trimmed) continue;
+    checked += 1;
+    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/**") || trimmed.endsWith("*/")) {
+      return true;
+    }
+    if (!trimmed.startsWith("@")) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function readPitestEnabled(repoDir) {
+  if (!repoDir) return false;
+  const propsPath = path.join(repoDir, "gradle.properties");
+  if (!fs.existsSync(propsPath)) return true;
+  try {
+    const content = fs.readFileSync(propsPath, "utf8");
+    return !/^\s*pitest\.enabled\s*[:=]\s*false\s*$/im.test(content);
+  } catch {
+    return true;
+  }
+}
+
+const KOTLIN_PRIMITIVES = new Set([
+  "Int",
+  "Long",
+  "Double",
+  "Float",
+  "Boolean",
+  "Short",
+  "Byte",
+  "Char"
+]);
+
+export function hasNonNullableReferenceField(text) {
+  if (!text || typeof text !== "string") return false;
+  const re = /\bval\s+\w+\s*:\s*/g;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    let idx = match.index + match[0].length;
+    const baseMatch = text.slice(idx).match(/^([A-Z][A-Za-z0-9_.]*)/);
+    if (!baseMatch) continue;
+    const baseType = baseMatch[1].split(".").pop();
+    idx += baseMatch[0].length;
+
+    // Consume balanced generic type arguments (e.g. List<String>, Map<String, List<Int>>)
+    if (text[idx] === "<") {
+      let depth = 0;
+      while (idx < text.length) {
+        const ch = text[idx];
+        if (ch === "<") depth += 1;
+        else if (ch === ">") {
+          depth -= 1;
+          idx += 1;
+          if (depth === 0) break;
+          continue;
+        }
+        idx += 1;
+      }
+    }
+
+    while (idx < text.length && /\s/.test(text[idx])) idx += 1;
+    const isNullable = text[idx] === "?";
+    if (!isNullable && !KOTLIN_PRIMITIVES.has(baseType)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findRoomMigrationRanges(fullLines) {
+  if (!Array.isArray(fullLines) || fullLines.length === 0) return [];
+  const ranges = [];
+  for (let i = 0; i < fullLines.length; i += 1) {
+    if (!/\bMigration\s*\(\s*\d+\s*,\s*\d+\s*\)/.test(fullLines[i])) continue;
+    let depth = 0;
+    let opened = false;
+    let endIdx = i;
+    for (let j = i; j < fullLines.length; j += 1) {
+      const lineStr = fullLines[j];
+      let inString = false;
+      for (let k = 0; k < lineStr.length; k += 1) {
+        const ch = lineStr[k];
+        if (!inString && ch === "/" && lineStr[k + 1] === "/") break;
+        if (ch === '"' && lineStr[k - 1] !== "\\") {
+          inString = !inString;
+          continue;
+        }
+        if (inString) continue;
+        if (ch === "{") {
+          depth += 1;
+          opened = true;
+        } else if (ch === "}") {
+          depth -= 1;
+        }
+      }
+      endIdx = j;
+      if (opened && depth <= 0) break;
+      if (!opened && j - i >= 3) break;
+    }
+    ranges.push({ start: i + 1, end: endIdx + 1 });
+    i = endIdx;
+  }
+  return ranges;
+}
+
+function rangesOverlap(a, b) {
+  return a.start <= b.end && b.start <= a.end;
+}
+
+function stripGradleComments(content) {
+  if (!content) return "";
+  return content
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\r\n]*/g, "");
+}
+
+function isPureJvmPitestModule(repoDir, moduleRoot) {
+  if (!repoDir || !moduleRoot) return false;
+  const candidates = [
+    path.join(repoDir, moduleRoot, "build.gradle.kts"),
+    path.join(repoDir, moduleRoot, "build.gradle")
+  ];
+  for (const buildFile of candidates) {
+    if (!fs.existsSync(buildFile)) continue;
+    try {
+      const code = stripGradleComments(fs.readFileSync(buildFile, "utf8"));
+      const isAndroid = /com\.android\.|android\.application|android\.library/i.test(code);
+      const hasAppliedPitestPlugin =
+        /\b(?:alias\s*\([^)]*pitest[^)]*\)|id\s*(?:\(\s*["'][^"']*pitest[^"']*["']\s*\)|\s+["'][^"']*pitest[^"']*["'])|apply\s*\(\s*plugin\s*=\s*["'][^"']*pitest[^"']*["']\s*\)|apply\s+plugin\s*:\s*["'][^"']*pitest[^"']*["'])/i.test(
+          code
+        );
+      return !isAndroid && hasAppliedPitestPlugin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function extractTopLevelKotlinTypes(content) {
+  if (!content || typeof content !== "string") return [];
+  const names = new Set();
+  const stripped = content.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  let depth = 0;
+  for (const rawLine of stripped.split(/\r?\n/)) {
+    const codeLine = rawLine.replace(/\/\/.*$/, "");
+    if (depth === 0) {
+      const m = codeLine.match(
+        /^\s*(?:(?:public|internal|private|abstract|open|final|sealed|data|enum|value|inline|annotation|expect|actual)\s+)*(?:class|object|interface)\s+([A-Za-z_][A-Za-z0-9_]*)\b/
+      );
+      if (m) {
+        names.add(m[1]);
+      }
+    }
+    let inString = false;
+    for (let i = 0; i < codeLine.length; i += 1) {
+      const ch = codeLine[i];
+      if (ch === '"' && codeLine[i - 1] !== "\\") {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === "{") depth += 1;
+      else if (ch === "}" && depth > 0) depth -= 1;
+    }
+  }
+  return Array.from(names);
+}
+
+function computePitestTargets(entries, readFile, repoDir) {
+  if (!readPitestEnabled(repoDir)) return [];
+  const moduleCache = new Map();
+  const targetsByModule = new Map();
+
+  for (const entry of entries) {
+    const lower = entry.file.toLowerCase();
+    if (!lower.endsWith(".kt") || !/(?:^|\/)src\/main\//.test(lower)) continue;
+    const srcIdx = entry.file.toLowerCase().indexOf("/src/main/");
+    if (srcIdx <= 0) continue;
+    const moduleRoot = entry.file.slice(0, srcIdx);
+    const gradleModule = ":" + moduleRoot.replace(/\//g, ":");
+
+    if (!moduleCache.has(moduleRoot)) {
+      moduleCache.set(moduleRoot, isPureJvmPitestModule(repoDir, moduleRoot));
+    }
+    if (!moduleCache.get(moduleRoot)) continue;
+
+    const fullContent = readFile(entry.file);
+    if (typeof fullContent !== "string") continue;
+    const pkgMatch = fullContent.match(/^\s*package\s+([\w.]+)/m);
+    const pkgPrefix = pkgMatch ? `${pkgMatch[1]}.` : "";
+    const fileBase = path.basename(entry.file, ".kt");
+
+    if (!targetsByModule.has(gradleModule)) {
+      targetsByModule.set(gradleModule, new Set());
+    }
+    const targetSet = targetsByModule.get(gradleModule);
+    targetSet.add(`${pkgPrefix}${fileBase}*`);
+    for (const typeName of extractTopLevelKotlinTypes(fullContent)) {
+      targetSet.add(`${pkgPrefix}${typeName}*`);
+    }
+  }
+
+  return Array.from(targetsByModule.entries()).map(([module, globs]) => ({
+    module,
+    targets: Array.from(globs).sort()
+  }));
+}
+
 export function auditDiff({
   entries,
   readFile = () => null,
   lintIssues = [],
+  repoDir = "",
   maxTestsPerClass = DEFAULT_MAX_TESTS_PER_CLASS,
   maxAddedTests = DEFAULT_MAX_ADDED_TESTS
 }) {
@@ -228,6 +497,8 @@ export function auditDiff({
   let totalAddedLines = 0;
   let totalAddedTests = 0;
   const entryMap = new Map();
+  const changedSnapshots = [];
+  let roomMigrationChanged = false;
 
   for (const entry of entries) {
     entryMap.set(entry.file.toLowerCase(), entry);
@@ -252,11 +523,43 @@ export function auditDiff({
     const isDesignSystemFile = /(?:^|\/)designsystem\//.test(lower);
     const isPreviewTester = /(?:previewtester|roborazzi).*\.kt$/i.test(file);
     const isManifest = lower.endsWith("androidmanifest.xml");
+    const isSnapshotPng = /(?:^|\/)snapshots\/.*\.png$/.test(lower);
+    const isResponseDtoFile = /(?:^|\/)response\/.*\.kt$/.test(lower);
+
+    if (isSnapshotPng) {
+      changedSnapshots.push(file);
+    }
 
     const fullContent = isCode ? readFile(file) : null;
     const fullLines = typeof fullContent === "string" ? fullContent.split(/\r?\n/) : [];
     const fileHasSuspend = typeof fullContent === "string" && /\bsuspend\s+fun\b/.test(fullContent);
     const fileHasSingleton = typeof fullContent === "string" && /@Singleton\b/.test(fullContent);
+    const fileHasSerializedName = typeof fullContent === "string" && /@SerializedName\b/.test(fullContent);
+    const migrationRanges = isKotlin && isMainSource ? findRoomMigrationRanges(fullLines) : [];
+    let flaggedGsonNullRiskInFile = false;
+    let flaggedMigrationSemanticInFile = false;
+
+    const deletionLines = Array.isArray(entry.deletionLines) ? entry.deletionLines : [];
+    const migrationTouchedByHunk =
+      migrationRanges.length > 0 &&
+      (entry.hunkRanges.some((h) => migrationRanges.some((m) => rangesOverlap(h, m))) ||
+        deletionLines.some((dl) => migrationRanges.some((m) => dl >= m.start && dl < m.end)));
+
+    if (migrationTouchedByHunk) {
+      flaggedMigrationSemanticInFile = true;
+      roomMigrationChanged = true;
+      const hitLine =
+        entry.addedLines.find((al) => migrationRanges.some((m) => al.line >= m.start && al.line <= m.end))?.line ||
+        deletionLines.find((dl) => migrationRanges.some((m) => dl >= m.start && dl < m.end)) ||
+        entry.hunkRanges.find((h) => migrationRanges.some((m) => rangesOverlap(h, m)))?.start ||
+        migrationRanges[0].start;
+      warnings.push({
+        rule: "ROOM_MIGRATION_SEMANTIC_CHECK",
+        file,
+        line: hitLine,
+        message: "Room `Migration` added/modified; verify not only SQL schema parity, but also semantic/unit compatibility of legacy pre-migration rows."
+      });
+    }
 
     let addedTestsInFile = 0;
 
@@ -470,6 +773,49 @@ export function auditDiff({
             message: "`GlobalScope` added; breaks structured concurrency and risks memory leaks."
           });
         }
+        if (/^\s*internal\s+interface\s+\w+/.test(text) && !hasPrecedingComment(fullLines, line, 5)) {
+          warnings.push({
+            rule: "INTERNAL_CONTRACT_KDOC_MISSING",
+            file,
+            line,
+            message: "New/modified `internal interface` lacks concise KDoc explaining its contract."
+          });
+        }
+        if (
+          /\bconst\s+val\s+[A-Z0-9_]*(?:_MS|_TIMEOUT\w*|_DELAY\w*|_AGE_MS)\b/.test(text) &&
+          !text.includes("//") &&
+          !hasPrecedingComment(fullLines, line, 3)
+        ) {
+          warnings.push({
+            rule: "UNEXPLAINED_TIMING_CONSTANT",
+            file,
+            line,
+            message: "Timing/timeout constant added without a brief inline or preceding rationale comment."
+          });
+        }
+        if (
+          (isResponseDtoFile || fileHasSerializedName) &&
+          !flaggedGsonNullRiskInFile &&
+          hasNonNullableReferenceField(text)
+        ) {
+          flaggedGsonNullRiskInFile = true;
+          warnings.push({
+            rule: "DTO_NON_NULL_GSON_RISK",
+            file,
+            line,
+            message: "Gson DTO declares non-nullable reference field(s); verify runtime null-safety when backend omits optional JSON keys."
+          });
+        }
+        if (!flaggedMigrationSemanticInFile && /\bMigration\s*\(\s*\d+\s*,\s*\d+\s*\)/.test(text)) {
+          flaggedMigrationSemanticInFile = true;
+          roomMigrationChanged = true;
+          warnings.push({
+            rule: "ROOM_MIGRATION_SEMANTIC_CHECK",
+            file,
+            line,
+            message: "Room `Migration` added/modified; verify not only SQL schema parity, but also semantic/unit compatibility of legacy pre-migration rows."
+          });
+        }
         if (isDesignSystemFile) {
           if (/\b(?:[1-9]|1[01])\.sp\b/.test(text)) {
             warnings.push({
@@ -574,10 +920,19 @@ export function auditDiff({
     }
   }
 
+  const pitestTargets = computePitestTargets(entries, readFile, repoDir);
+  const manifest = {
+    pitestRequired: pitestTargets.length > 0,
+    pitestTargets,
+    snapshotVisualAuditRequired: changedSnapshots.sort(),
+    roomMigrationChanged
+  };
+
   return {
     blockers,
     warnings,
     preExistingInfo,
+    manifest,
     stats: {
       filesAudited: entries.length,
       addedLines: totalAddedLines,
@@ -658,6 +1013,24 @@ function formatTextReport(result, sha, baseRef) {
   out.push(`BLOCKERS=${result.blockers.length}`);
   out.push(`WARNINGS=${result.warnings.length}`);
   out.push(`PRE_EXISTING_INFO=${result.preExistingInfo.length}`);
+  if (result.manifest) {
+    out.push(`PITEST_REQUIRED=${result.manifest.pitestRequired}`);
+    if (result.manifest.pitestRequired) {
+      const targetSummary = result.manifest.pitestTargets
+        .map((t) => `${t.module}::${t.targets.join(",")}`)
+        .join(" ; ");
+      out.push(`PITEST_TARGETS=${targetSummary}`);
+    }
+    out.push(`SNAPSHOT_VISUAL_AUDIT_REQUIRED=${result.manifest.snapshotVisualAuditRequired.length}`);
+    out.push(`ROOM_MIGRATION_CHANGED=${result.manifest.roomMigrationChanged}`);
+  }
+
+  if (result.manifest && result.manifest.snapshotVisualAuditRequired.length > 0) {
+    out.push("\n[SNAPSHOT VISUAL AUDIT REQUIRED]");
+    for (const png of result.manifest.snapshotVisualAuditRequired) {
+      out.push(`- ${png}`);
+    }
+  }
 
   if (result.blockers.length > 0) {
     out.push("\n[BLOCKERS]");
@@ -702,8 +1075,19 @@ function runCli() {
   const baseRef = args.base || "HEAD~1";
   let diffText = "";
   try {
-    // Compare baseRef against working tree (includes both committed and staged/unstaged edits)
-    diffText = git(["diff", "--unified=0", "--no-color", baseRef]);
+    // Compare baseRef against working tree (force canonical a/b prefixes and unquoted UTF-8 paths)
+    diffText = git([
+      "-c",
+      "core.quotepath=false",
+      "-c",
+      "diff.noprefix=false",
+      "diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--unified=0",
+      "--no-color",
+      baseRef
+    ]);
   } catch (err) {
     process.stderr.write(`static-audit.mjs error: failed to compute git diff against '${baseRef}': ${err.message}\n`);
     process.exit(2);
@@ -735,6 +1119,7 @@ function runCli() {
       }
     },
     lintIssues,
+    repoDir: cwd,
     maxTestsPerClass: args.maxTestsPerClass,
     maxAddedTests: args.maxAddedTests
   });

@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.3.0] - 2026-12-17
+
+Structural anti-rubber-stamp hardening of `workflow-validator` and `workflow-orchestrator`: Two-Pass Blind-First auditing, deterministic Enforcement Manifest in `static-audit.mjs`, mandatory PITest & Roborazzi PNG visual audits, mechanical `ACCEPT` rejection gate, and explicit 3-Block model guidance (`Model: "inherit"`).
+
+### Added
+* **Deterministic Validator Enforcement Manifest (`static-audit.mjs`):** Emits `PITEST_REQUIRED` + exact `PITEST_TARGETS` globs (including top-level Kotlin types and no-package files) whenever pure-JVM production `.kt` files change in modules applying a PITest plugin (Kotlin or Groovy DSL, ignoring commented Android plugins and dependency-only build logic) unless `gradle.properties` explicitly sets `pitest.enabled=false` (or `: false`), `SNAPSHOT_VISUAL_AUDIT_REQUIRED` listing all modified Roborazzi `snapshots/*.png` files (with `--src-prefix=a/ --dst-prefix=b/` and unquoted UTF-8 paths), and `ROOM_MIGRATION_CHANGED` (including body-only edits and interior deletion hunks), plus 4 PR-leak warning cues (`ROOM_MIGRATION_SEMANTIC_CHECK`, `DTO_NON_NULL_GSON_RISK` with balanced generic nullability parsing, `INTERNAL_CONTRACT_KDOC_MISSING`, `UNEXPLAINED_TIMING_CONSTANT`).
+* **Two-Pass Blind-First Validation Protocol (`workflow-validator`, `workflow-initializer` subagent templates):** Splits validation into **Pass 1** (inspecting `git diff` + manifest, executing mandatory PITest, visually auditing changed Roborazzi PNGs via `read_file`, and probing `>= 3` concrete Adversarial Failure Hypotheses *before* opening `spec.md`) and **Pass 2** (`spec.md` / `pr-review.md` fidelity + `Spec-Smell Advisories` in `§2.3`).
+* **Mechanical `ACCEPT` Completeness Gate (`workflow-orchestrator`, `worktree-lifecycle.md`, `pr-review-loop.md`):** Orchestrator captures the Enforcement Manifest fail-closed before validation and mechanically refuses `ACCEPT` (re-invoking `workflow-validator` up to `MAX_COMPLETENESS_RETRIES = 1`, then escalating to `needs_human_review`) if any `PITEST_TARGETS` entry lacks `Executed` evidence, any `SNAPSHOT_VISUAL_AUDIT_REQUIRED` PNG lacks `Inspected` visual evidence, or fewer than `3` Pass-1 adversarial hypotheses appear in `§3.2` with `Executed`/`Inspected` evidence.
+* **Automated v3.3 Manifest & Hardening Test Coverage (`tests/v3-hooks-and-static-audit.test.mjs`):** Verifies `PITEST_REQUIRED` defaults and colon/equals disablement, `PITEST_TARGETS` (Groovy/Kotlin applied plugins, commented Android plugins, dependency-only exclusions, top-level types), quoted UTF-8 snapshot paths, `diff.mnemonicPrefix`/`diff.noprefix` resilience, `ROOM_MIGRATION_CHANGED` body/deletion boundary semantics, balanced generic DTO nullability, and all 4 PR-leak warning cues (`33/33` passing).
+
+### Changed
+* **Mandatory Scoped Mutation Testing (`mutation-testing.md`):** Removed ambiguous "Opt-In" phrasing when `PITEST_REQUIRED=true` so pure-JVM diffs can no longer skip PITest silently.
+* **Conservative Model Guidance & Optional 3-Block Split (`subagent-providers.md`, `human-checkpoints.md`, `workflow-phases-template.md`):** Kept `Model: "inherit"` on Antigravity (avoiding opaque `"pro"` tiers), restricted `Medium` Block 2 guidance strictly to `low` (Fast Path) slices, and documented optional `require_review_after: ["planner", "implementer"]` to run Implementer on `Medium` and switch back to `High` before Validator.
+
+---
+
 ## [3.2.0] - 2026-12-17
 
 Just-In-Time (`JIT`) visual asset governance (`visual-assets`) integrating Nano Banana (`image-generator`), VectorDrawable discipline, Stitch alignment, and multi-provider fallbacks with zero idle context overhead.
