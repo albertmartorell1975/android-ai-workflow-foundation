@@ -180,4 +180,5 @@ When the developer conducts code review on an open PR (across 1 or $N$ review ro
    - Run the mandatory **Protected-Path Consolidation Diff Guard** from Step D (`git diff --name-only feature/<feature-id>..wt/impl-<feature-id>`).
    - Merge `wt/impl-<feature-id>` into `feature/<feature-id>` applying **only the Round `#N` delta** via atomic layer commits (`refactor(domain)`, `refactor(data)`, `fix(ui)`, `docs`), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`).
    - Push delta to remote: `git push origin feature/<feature-id>` (`BypassSandbox: true`).
+   - If `.coderabbit.yaml` exists at the repository root, trigger incremental CodeRabbit review on the updated PR: `gh pr comment <pr> --body "@coderabbitai review"` (`BypassSandbox: true`).
    - Remove `.worktrees/impl-<feature-id>` and delete `wt/impl-<feature-id>`, **staying on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).

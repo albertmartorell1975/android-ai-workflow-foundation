@@ -38,6 +38,7 @@ Run before any Mode A or Mode B work:
    node .agents/skills/workflow-orchestrator/scripts/fetch-pr-review.mjs --pr <pr> --base-sha <headRefOid>
    ```
    - Only `OWNER`, `MEMBER`, and `COLLABORATOR` human accounts (`user.type != "Bot"`) are included by default.
+   - Standalone PR conversation bot-trigger commands (e.g., `@coderabbitai review`, `@coderabbitai full review`) are automatically ignored (`SKIPPED_BOT_COMMAND_COUNT`) so triggering automated reviewers never causes a false `PENDING_PR_REVIEW=true`.
    - Comments from external accounts (`NONE`, `FIRST_TIME_CONTRIBUTOR`, etc.) or `Bot` accounts are **never** printed to stdout; the script emits metadata-only warnings (`SKIPPED_UNTRUSTED: author=@<login> association=<assoc> type=<type> id=<id> — pass --allow-authors=<login> to include`) and does **not** trigger `PENDING_PR_REVIEW=true`.
    - If the developer explicitly wants to act on a skipped external or bot reviewer, re-run with `--allow-authors=<login>`.
 4. **Classify each open PR**:
@@ -93,6 +94,6 @@ When the Round `#N` delta touches **none** of: navigation/routes, persistable st
 2. Set `feature_list.json` status to `"in_progress"` (`repair_attempts = 0`) and commit the brief.
 3. Rehydrate `.worktrees/impl-<feature-id>` from the tip of `feature/<feature-id>` (see [Worktree Lifecycle](worktree-lifecycle.md), Step E).
 4. Run `workflow-implementer` (code + KDoc sync + `static-audit.mjs` + `@compiler`) -> `workflow-validator` (read-only inside `.worktrees/impl-<feature-id>` with Enforcement Manifest capture, pre/post SHA guard, Mechanical `ACCEPT` Completeness Gate, and Fast Path when eligible; `MAX_REPAIR_ATTEMPTS = 2`).
-5. Consolidate only the Round `#N` delta via atomic layer commits (enforcing the Protected-Path Diff Guard), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`), push to `origin feature/<feature-id>`, clean `.worktrees/impl-<feature-id>`, and **stay on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).
+5. Consolidate only the Round `#N` delta via atomic layer commits (enforcing the Protected-Path Diff Guard), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`), push to `origin feature/<feature-id>`, trigger incremental CodeRabbit review if `.coderabbit.yaml` exists at the repository root (`gh pr comment <pr> --body "@coderabbitai review"`, `BypassSandbox: true`), clean `.worktrees/impl-<feature-id>`, and **stay on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).
 
 Dependent features stay blocked until the PR has no pending feedback and is merged. Merging is 100% human-owned.

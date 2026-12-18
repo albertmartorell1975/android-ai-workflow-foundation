@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   filterAndFormatPrFeedback,
+  isBotCommandComment,
   parsePaginatedJsonArray,
   sanitizeCommentBody
 } from "../.agents/skills/workflow-orchestrator/scripts/fetch-pr-review.mjs";
@@ -763,6 +764,89 @@ describe("Level 2: fetch-pr-review.mjs Fixture & Injection Defense Matrix", () =
     assert.equal(optIn.pendingReview, true);
     assert.equal(optIn.trustedItems.length, 1);
     assert.equal(optIn.trustedItems[0].author, "dependabot[bot]");
+  });
+
+  test("ignores standalone CodeRabbit trigger issue comments while preserving mixed feedback, inline comments, and untrusted audit logs", () => {
+    assert.equal(isBotCommandComment("@coderabbitai review"), true);
+    assert.equal(isBotCommandComment("  @CodeRabbitAI full review  \r\n"), true);
+    assert.equal(isBotCommandComment("@coderabbitai review --use-credits"), true);
+    assert.equal(isBotCommandComment("@coderabbitai resume\n@coderabbitai review"), true);
+    assert.equal(isBotCommandComment("@coderabbitai review\nAlso rename foo to bar"), false);
+    assert.equal(isBotCommandComment("Please fix the null check @coderabbitai flagged"), false);
+    assert.equal(isBotCommandComment("@coderabbitai please fix the crash in Main.kt"), false);
+    assert.equal(isBotCommandComment("   "), false);
+
+    const triggerOnlyFixture = {
+      reviews: [],
+      reviewComments: [],
+      issueComments: [
+        {
+          id: 501,
+          body: "@coderabbitai review",
+          author_association: "OWNER",
+          created_at: "2026-05-01T12:00:00Z",
+          user: { login: "alice", type: "User" }
+        },
+        {
+          id: 502,
+          body: "  @CodeRabbitAI full review --use-credits \n",
+          author_association: "OWNER",
+          created_at: "2026-05-01T12:01:00Z",
+          user: { login: "alice", type: "User" }
+        },
+        {
+          id: 503,
+          body: "@coderabbitai review",
+          author_association: "NONE",
+          created_at: "2026-05-01T12:02:00Z",
+          user: { login: "mallory", type: "User" }
+        }
+      ]
+    };
+
+    const triggerOnly = filterAndFormatPrFeedback(triggerOnlyFixture, {
+      headDate: "2026-05-01T10:00:00Z"
+    });
+    assert.equal(triggerOnly.pendingReview, false);
+    assert.equal(triggerOnly.trustedItems.length, 0);
+    assert.equal(triggerOnly.skippedBotCommandCount, 2);
+    assert.equal(triggerOnly.skippedUntrusted.length, 1);
+    assert.match(triggerOnly.formattedOutput, /^PENDING_PR_REVIEW=false$/m);
+    assert.match(triggerOnly.formattedOutput, /^SKIPPED_BOT_COMMAND_COUNT=2$/m);
+    assert.ok(triggerOnly.formattedOutput.includes("SKIPPED_UNTRUSTED: author=@mallory"));
+
+    const mixedFeedbackFixture = {
+      reviews: [],
+      reviewComments: [
+        {
+          id: 504,
+          path: "app/Main.kt",
+          line: 12,
+          body: "@coderabbitai review",
+          author_association: "OWNER",
+          created_at: "2026-05-01T12:03:00Z",
+          user: { login: "alice", type: "User" }
+        }
+      ],
+      issueComments: [
+        {
+          id: 505,
+          body: "@coderabbitai review\nPlease also update KDoc on CityWeatherViewModel.",
+          author_association: "OWNER",
+          created_at: "2026-05-01T12:04:00Z",
+          user: { login: "alice", type: "User" }
+        }
+      ]
+    };
+
+    const mixed = filterAndFormatPrFeedback(mixedFeedbackFixture, {
+      headDate: "2026-05-01T10:00:00Z"
+    });
+    assert.equal(mixed.pendingReview, true);
+    assert.equal(mixed.trustedItems.length, 2);
+    assert.equal(mixed.skippedBotCommandCount, 0);
+    assert.match(mixed.formattedOutput, /^PENDING_PR_REVIEW=true$/m);
+    assert.match(mixed.formattedOutput, /^SKIPPED_BOT_COMMAND_COUNT=0$/m);
   });
 
   test("validates --base-sha, --owner, and --repo upfront even with --from-fixture and --head-date", () => {

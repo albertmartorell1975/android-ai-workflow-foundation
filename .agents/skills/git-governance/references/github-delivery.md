@@ -52,6 +52,17 @@ Every PR MUST be opened using a structured evidence body (`--body-file` or inlin
 2. [Step 2 to verify UI interaction / state]
 ```
 
+### Conditional CodeRabbit Review Trigger (`.coderabbit.yaml`)
+
+On CodeRabbit's Free-for-OSS tier, public repositories with fewer than 10 stars require an explicit comment trigger instead of automatic PR reviews. Whenever `.coderabbit.yaml` exists at the repository root, run the following command (`BypassSandbox: true`) **after the final `git push`** to the PR branch — identically for both initial PR publication (after `gh pr create` and any `record PR #<pr>` commit/push) and `review-fix` Round `#N` updates:
+
+```bash
+gh pr comment <pr-number> --body "@coderabbitai review"
+```
+
+- When no prior CodeRabbit review exists on the PR, `@coderabbitai review` runs the initial full review; on subsequent `review-fix` pushes, it runs an incremental review of the new commits.
+- `fetch-pr-review.mjs` automatically ignores standalone bot-trigger comments (e.g., `@coderabbitai review`), so posting this comment never causes a false `PENDING_PR_REVIEW=true`.
+
 ---
 
 ## 3. Parallel Wave Reconciliation (`Rebase + @compiler Gate`)
@@ -106,5 +117,5 @@ Once a PR is merged into its target `<base_branch>` (`develop` by default, or th
    gh api repos/{owner}/{repo}/pulls/<pr-number>/comments
    gh api repos/{owner}/{repo}/issues/<pr-number>/comments
    ```
-   - **Self-Authored PR Review Detection (`Comment -> Submit review`) & Resolved Thread Filtering**: Because `gh pr create` uses the developer's own GitHub account, GitHub greys out *Request changes* on self-authored PRs and the developer submits reviews using **`Comment`** (`state == "COMMENTED"`). Any unresolved review submission (`COMMENTED` or `CHANGES_REQUESTED`), unresolved inline diff comment (`isResolved == false`), or general PR comment created after the latest commit timestamp on `feature/<feature-id>` sets `pending_pr_review = true`, extracts each comment (`path`, `line`, `diff_hunk`, `body`) into `docs/features/<feature-id>/validator/pr-review.md` (`## PR Review Round #N`), and triggers the `review-fix` loop. If all review threads are marked resolved (`isResolved == true`), `pending_pr_review` is `false`.
+   - **Self-Authored PR Review Detection (`Comment -> Submit review`) & Resolved Thread Filtering**: Because `gh pr create` uses the developer's own GitHub account, GitHub greys out *Request changes* on self-authored PRs and the developer submits reviews using **`Comment`** (`state == "COMMENTED"`). Any unresolved review submission (`COMMENTED` or `CHANGES_REQUESTED`), unresolved inline diff comment (`isResolved == false`), or general PR comment (excluding standalone bot-trigger commands such as `@coderabbitai review`) created after the latest commit timestamp on `feature/<feature-id>` sets `pending_pr_review = true`, extracts each comment (`path`, `line`, `diff_hunk`, `body`) into `docs/features/<feature-id>/validator/pr-review.md` (`## PR Review Round #N`), and triggers the `review-fix` loop. If all review threads are marked resolved (`isResolved == true`), `pending_pr_review` is `false`.
    - **Strict `depends_on` PR Gate**: Any downstream feature in `feature_list.json` that depends (directly or transitively via `depends_on`) on a feature with pending PR review comments or an unmerged open PR MUST be skipped/blocked until that PR is resolved and merged into `develop`. Independent features with no dependency on the open PR may proceed normally.

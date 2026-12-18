@@ -26,8 +26,26 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const DEFAULT_MAX_BODY_CHARS = 4000;
+const BOT_COMMAND_LINE_RE =
+  /^@coderabbitai\s+(?:(?:full\s+)?review|summary|pause|resume|resolve|help|configuration|plan)(?:\s+--[a-z0-9-]+(?:=\S+)?)*$/i;
 const REVIEW_THREADS_QUERY =
   "query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:100){nodes{isResolved comments(first:50){nodes{databaseId}}}}}}}";
+
+/**
+ * Returns true when a PR conversation comment consists exclusively of standalone bot-trigger
+ * command lines (e.g. `@coderabbitai review`), which must not be treated as human review feedback.
+ *
+ * @param {string} text Raw issue comment body text.
+ * @returns {boolean} True if every non-empty line is a recognized standalone bot command.
+ */
+export function isBotCommandComment(text) {
+  const lines = String(text ?? "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.length > 0 && lines.every((line) => BOT_COMMAND_LINE_RE.test(line));
+}
 
 /**
  * Sanitizes and truncates a PR comment body so it cannot break out of `<untrusted_pr_comment>` delimiters.
@@ -147,6 +165,7 @@ export function filterAndFormatPrFeedback(payload = {}, options = {}) {
   const skippedUntrusted = [];
   let skippedResolvedCount = 0;
   let skippedOlderCount = 0;
+  let skippedBotCommandCount = 0;
 
   const candidates = [];
 
@@ -217,6 +236,11 @@ export function filterAndFormatPrFeedback(payload = {}, options = {}) {
       continue;
     }
 
+    if (kind === "issue_comment" && isBotCommandComment(item.body)) {
+      skippedBotCommandCount += 1;
+      continue;
+    }
+
     const sanitizedBody = sanitizeCommentBody(item.body || "", maxBodyChars);
     const filePath = item.path ? String(item.path) : "";
     const lineValue = item.line ?? item.original_line ?? "";
@@ -239,7 +263,8 @@ export function filterAndFormatPrFeedback(payload = {}, options = {}) {
     `TRUSTED_COUNT=${trustedItems.length}`,
     `SKIPPED_UNTRUSTED_COUNT=${skippedUntrusted.length}`,
     `SKIPPED_RESOLVED_COUNT=${skippedResolvedCount}`,
-    `SKIPPED_OLDER_COUNT=${skippedOlderCount}`
+    `SKIPPED_OLDER_COUNT=${skippedOlderCount}`,
+    `SKIPPED_BOT_COMMAND_COUNT=${skippedBotCommandCount}`
   ];
 
   for (const skipped of skippedUntrusted) {
@@ -272,6 +297,7 @@ export function filterAndFormatPrFeedback(payload = {}, options = {}) {
     skippedUntrusted,
     skippedResolvedCount,
     skippedOlderCount,
+    skippedBotCommandCount,
     formattedOutput: outputLines.join("\n") + "\n"
   };
 }
