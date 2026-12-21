@@ -3,7 +3,7 @@ name: workflow-orchestrator
 description: Master multi-agent orchestrator for the Android AI Workflow Foundation. Coordinates feature development in Standalone Feature Mode, Backlog Queue Mode (feature_list.json), and GitHub PR delivery across four operational modes (plan, execute, publish, review-fix), managing a single hydrated git worktree per feature and delegating sequentially to workflow-planner, workflow-implementer, and workflow-validator.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.3.0
+  version: 3.3.1
   keywords:
     - orchestrator
     - multi-agent
@@ -37,7 +37,7 @@ Prefix responses and status updates with your role badge:
 
 ## 2. Entry Modes
 
-Both modes start with **Shared Step 0** — base sync, merged-branch pruning, **cancelled-PR rollback** (if a PR was `CLOSED` without merge, delete local and remote `feature/<id>` branches so the repo returns to the pre-feature `not_started` state and ask whether to defer `<id>` to a future run or retry with new guidance), and the open PR audit (`gh pr list` + `node .agents/skills/workflow-orchestrator/scripts/fetch-pr-review.mjs` with author-association/bot trust filtering) that flags `pending_pr_review` / `awaiting_pr_merge`. See **[PR Review Loop](references/pr-review-loop.md)**.
+Both modes start with **Shared Step 0** — base sync, merged-branch pruning, **cancelled-PR confirmation** (if a PR was `CLOSED` without merge, **never** auto-delete unmerged branches; report it and ask the developer for explicit confirmation before deleting local/remote `feature/<id>` branches or residual worktrees, and whether to preserve, defer as `not_started`, or retry `<id>`), and **metadata-only open PR discovery** (`gh pr list`, ingesting zero external comment text). Only run `node .agents/skills/workflow-orchestrator/scripts/fetch-pr-review.mjs` (with author-association/bot trust filtering) on a **specific target PR** selected or confirmed by the developer (e.g., `review-fix` mode). See **[PR Review Loop](references/pr-review-loop.md)**.
 
 - **Mode A — Standalone**: The user requests a concrete feature. Derive a `kebab-case` `<feature-id>`, create or append its entry in `feature_list.json` and update `PROGRESS.md` `Active Handoff` (never overwrite unrelated entries; set `depends_on` if it builds on existing features), ensure `docs/features/<feature-id>/{ui/screens,ui/resources,validator}/`, apply the `depends_on` PR gate, and run the pipeline. If the feature already has an open PR with pending feedback, run `review-fix`.
 - **Mode B — Backlog Queue**: Read `AGENTS.md`, `PROGRESS.md`, `CONSTRAINTS.md`, `feature_list.json`. Select in priority order: (1) PRs with pending review -> `review-fix`; (2) `in_progress` / `passing` -> resume; (3) first `not_started` feature passing the `depends_on` PR gate. Parallel waves only for independent, fully satisfied features.

@@ -279,10 +279,14 @@ function main() {
   }
 
   try {
-    const child = spawn('android', ['emulator', 'start', best.avdName], {
+    if (!/^[a-zA-Z0-9._-]+$/.test(best.avdName)) {
+      throw new Error(`Invalid AVD name: ${best.avdName}`);
+    }
+    const emulatorBin = findEmulatorBinary();
+    const child = spawn(emulatorBin, ['-avd', best.avdName], {
       detached: true,
       stdio: 'ignore',
-      shell: process.platform === 'win32',
+      shell: false,
     });
     child.unref();
   } catch (err) {
