@@ -60,6 +60,7 @@ gh pr comment <pr-number> --body "@coderabbitai review"
 ```
 
 - When no prior CodeRabbit review exists on the PR, `@coderabbitai review` runs the initial full review; on subsequent `review-fix` pushes, it runs an incremental review of the new commits.
+- **Standalone Trigger Rule (Avoid Rate-Limit Waste):** Never mention `@coderabbitai` inside prose summary/resolution comments posted alongside or right before the trigger — doing so causes CodeRabbit to treat the mention as a conversational chat reply, hijacking the incremental review and consuming a Free-for-OSS review quota slot. Always post `@coderabbitai review` as a single standalone comment strictly after the final `git push`.
 - `fetch-pr-review.mjs` automatically ignores standalone bot-trigger comments (e.g., `@coderabbitai review`), so posting this comment never causes a false `PENDING_PR_REVIEW=true`.
 
 ---
