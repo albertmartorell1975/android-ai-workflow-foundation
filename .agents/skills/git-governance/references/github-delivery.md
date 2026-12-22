@@ -3,7 +3,7 @@
 This document defines the deterministic GitHub integration rules for `@git-governance` when publishing feature branches to GitHub as Pull Requests.
 
 > [!IMPORTANT]
-> **Host Network & Credential Access**: Remote Git (`push`, `fetch`) and GitHub CLI (`gh`) commands require network access and OS keychain credentials. When running inside a restricted sandbox, execute only these remote commands with user-approved host network/credential access; never bypass sandbox restrictions on arbitrary command failures.
+> **Host Network & Credential Access**: Remote Git (`push`, `fetch`, `pull`) and GitHub CLI (`gh`) commands require network access and OS keychain credentials. When running inside a restricted sandbox, execute only these remote commands with user-approved host network/credential access; never bypass sandbox restrictions on arbitrary command failures.
 
 ## 1. Deterministic Identities & Idempotent Reuse Lookups (Read-Only)
 
@@ -104,7 +104,7 @@ Once a PR is merged into its target `<base_branch>` (`develop` by default, or th
 2. **Prune Merged or Cancelled-PR Branches**:
    Inspect closed PRs (`gh pr list --state closed --base <base_branch> --json number,headRefName,mergedAt`):
    - **Merged PRs (`mergedAt != null`)**: remove merged local feature branches (`git branch -D feature/<old-feature-id>`).
-   - **Closed without Merge (`mergedAt == null` — Cancelled PR Confirmation)**: if a PR for `feature/<feature-id>` was closed without merging, **NEVER delete unmerged local or remote branches automatically** (to avoid destroying unmerged work). Report the closed-without-merge PR and ask the developer for explicit confirmation before deleting the local branch (`git branch -D feature/<feature-id>`) or the remote branch (`git push origin --delete feature/<feature-id>`). Only after explicit developer confirmation, clean up the confirmed branch(es) and keep `<feature-id>` in `status: "not_started"` on `<base_branch>`. Do not auto-restart it blindly; ask whether to preserve the branch, defer `<feature-id>`, or retry with new instructions.
+   - **Closed without Merge (`mergedAt == null` — Cancelled PR Confirmation)**: if a `feature/<feature-id>` branch still exists locally or on `origin` for a PR that was closed without merging, **NEVER delete unmerged local or remote branches automatically** (to avoid destroying unmerged work). Report the closed-without-merge PR and ask the developer for explicit confirmation before deleting the local branch (`git branch -D feature/<feature-id>`) or the remote branch (`git push origin --delete feature/<feature-id>`). *(If neither local nor remote branch still exists, skip silently without re-prompting.)* Only after explicit developer confirmation, clean up the confirmed branch(es) and keep `<feature-id>` in `status: "not_started"` on `<base_branch>`. Do not auto-restart it blindly; ask whether to preserve the branch, defer `<feature-id>`, or retry with new instructions.
 3. **Open PR Metadata Discovery & Targeted Review Inspection (`depends_on` Gate & `review-fix`)**:
    Before selecting the next feature from `feature_list.json`, list open PR metadata targeting `<base_branch>` (`develop` by default) without ingesting external comment text:
    ```bash

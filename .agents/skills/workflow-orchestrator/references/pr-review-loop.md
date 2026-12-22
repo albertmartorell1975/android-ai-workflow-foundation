@@ -3,7 +3,7 @@
 This reference defines how `@workflow-orchestrator` detects GitHub code review feedback, gates dependent features, and runs the `review-fix` loop (Stage 7). It applies to **both** Standalone Mode (Mode A) and Backlog Queue Mode (Mode B).
 
 > [!IMPORTANT]
-> Remote `git` (`fetch`, `push`) and `gh` commands require network access and OS credentials; when running inside a restricted sandbox, execute only these specific remote commands with user-approved host network/credential access.
+> Remote `git` (`fetch`, `pull`, `push`) and `gh` commands require network access and OS credentials; when running inside a restricted sandbox, execute only these specific remote commands with user-approved host network/credential access.
 
 ---
 

@@ -92,7 +92,7 @@ Once the task is finished:
 Triggered automatically when a feature pipeline reaches `accepted` state in `@workflow-orchestrator`, or when the user explicitly requests GitHub delivery (`publish` mode):
 
 > [!IMPORTANT]
-> **Host Network & Credential Access**: Remote Git and GitHub CLI commands (`git push`, `git fetch`, `gh auth status`, `gh issue`, `gh pr`) require network access and OS credentials. When running inside a restricted sandbox, execute only these specific remote commands with user-approved host network/credential access; never bypass sandbox restrictions on arbitrary or unrelated command failures.
+> **Host Network & Credential Access**: Remote Git and GitHub CLI commands (`git push`, `git fetch`, `git pull`, `gh auth status`, `gh issue`, `gh pr`) require network access and OS credentials. When running inside a restricted sandbox, execute only these specific remote commands with user-approved host network/credential access; never bypass sandbox restrictions on arbitrary or unrelated command failures.
 
 1. **Idempotent Reuse**: Look up existing issues (`gh issue list`) and PRs (`gh pr list`) before creating any artifact to avoid duplication.
 2. **Clean Feature Push**: Execute clean push `git push -u origin feature/<feature-id>` (or `--force-with-lease` after parallel wave rebase).
