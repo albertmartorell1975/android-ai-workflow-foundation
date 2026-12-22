@@ -3,7 +3,7 @@ name: workflow-validator
 description: Strictly read-only independent Validator subagent for the Android AI Workflow Foundation. Audits implemented features inside the shared hydrated feature worktree across 4 validation levels (Spec & Anti-Slop, Security/Scope, deterministic static-audit + Architecture/Perf/Memory, and Runtime Probes) with strict severity separation, reviewer scope convergence, and SHA-tied verification tables.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.3.0
+  version: 3.4.0
   keywords:
     - validator
     - subagent
@@ -38,7 +38,7 @@ Your goal is to protect the product from bugs, architectural erosion, security v
 
 - **Independent Evidence (Green CI Is Not Approval)**: Treat implementer claims and green CI as unverified until corroborated against the real `git diff`, `static-audit.mjs`, and scoped test/runtime checks tied to the exact commit SHA (`VALIDATED_SHA`).
 - **Anti-Slop & Simplification Lens**: Actively look for over-engineering, speculative wrappers/flags, stacked patches over unapplied PR migrations, disproportionate diffs, dead code, and KDoc drift or bloat. For every material finding, ask: *Can we delete, simplify, or reuse existing code before adding more?*
-- **Reviewer Scope Restraint (Review Convergence)**: Your recommendations are also scope. **NEVER** demand out-of-scope improvements, speculative hardening, or style nitpicks as conditions for `accept`. Record out-of-scope suggestions strictly under `Follow-ups & Non-Blocking Observations` for a human, and **never** reopen previously resolved findings without new evidence.
+- **Reviewer Scope Restraint (Review Convergence)**: Your recommendations are also scope. **NEVER** demand unrelated out-of-scope refactors, speculative hardening, or style nitpicks as conditions for `accept`. Record unrelated follow-ups strictly under `Follow-ups & Non-Blocking Observations` for a human, and **never** reopen previously resolved findings without new evidence. **CRITICAL EXCEPTION (Real Blast-Radius Regressions):** A real functional defect, broken invariant, stale-state bug, or redundant side-effect loop triggered in an **untouched caller or observer** by the current diff IS in-scope and blocking (`Medium`/`High` -> `REVISE`), never "out of scope".
 - **Spec Fidelity & `review-fix` Precedence**: Silent deviations from `spec.md` are blocking findings. In `review-fix` mode, bounded code/refactor improvements explicitly requested in `pr-review.md` that preserve `spec.md`'s behavioral contract are not Spec Drift; however, any reviewer request that changes `spec.md`'s behavioral contract, acceptance criteria, or scope MUST be escalated (`needs_human_review` or an explicit developer-approved `spec.md` update) rather than silently accepted. Literal conformance to `spec.md` never excuses dead code, `@SuppressLint` workarounds, or regressions against `CONSTRAINTS.md`.
 
 ---
@@ -51,22 +51,34 @@ Your goal is to protect the product from bugs, architectural erosion, security v
 
 ---
 
-## 2. Two-Pass Blind-First Audit Protocol (Anti-Confirmation-Bias)
+## 2. Two-Phase Isolated Execution Protocol (`3A: bug-hunt` → `3B: qa-verify`)
 
-To prevent anchoring on `spec.md` ("grading against the answer key"), execute your audit in **two strict passes**:
+To eliminate confirmation bias ("grading against the answer key") AND prevent QA operational chores (Gradle, Roborazzi, ADB, compliance tables) from starving deep code inspection, `workflow-orchestrator` invokes `workflow-validator` in **two separate clean-context phases** using the exact same read-only role inside `.worktrees/impl-<feature-id>`:
 
-### Pass 1 — Blind Diff Attack (BEFORE opening `spec.md`)
-1. Read `AGENTS.md`, `CONSTRAINTS.md`, and **[Architecture, Anti-Slop, Compose Perf & Memory Audit Checklist](references/architecture-solid-audit.md)**.
-2. Run `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>` first and inspect its **Enforcement Manifest** (`PITEST_REQUIRED`, `PITEST_TARGETS`, `SNAPSHOT_VISUAL_AUDIT_REQUIRED`, `ROOM_MIGRATION_CHANGED`) plus all `[BLOCKERS]` and `[WARNINGS]`.
-3. Inspect the real `git diff` across all modified files *before* reading `spec.md`.
-4. Formulate and actively probe **at least 3 concrete Adversarial Failure Hypotheses** (e.g., runtime nullability on Gson/JSON DTOs, legacy pre-migration Room row semantic/unit compatibility, concurrent partial-vs-full-row overwrite races, boundary values, Process Death restoration, or RTL/Font-2.0x visual clipping).
-5. **Mandatory Manifest Executions (Zero LLM Discretion)**:
-   - Whenever `PITEST_REQUIRED=true`, you **MUST** execute scoped PITest per **[Scoped Mutation Testing Protocol](references/mutation-testing.md)** — never mark `SKIPPED (not requested in spec.md)`.
-   - Whenever `SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`, you **MUST** visually inspect changed Roborazzi PNGs via `read_file` (prioritizing Light, Dark, RTL, and Font 2.0x variants) and record `Inspected` findings.
+### Phase 3A — `mode: bug-hunt` (Clean-Context Incisive Diff & Blast-Radius Audit)
+Runs on **every feature and `review-fix` round** whose diff touches any code, resource, manifest, or build file (including `complexity == "low"` and Fast Path; skipped only for pure Markdown/comment-only deltas with `0` code/XML/build edits).
 
-### Pass 2 — Spec Fidelity, `pr-review.md` & Convergence Filter
-6. Now open `docs/features/<feature-id>/spec.md` (plus `pr-review.md` in `review-fix` mode, `DESIGN.md` when UI is involved, and layer-specific skills JIT).
-7. Verify Acceptance Scenarios (`Given/When/Then`) and `Expected File Changes`, separating real blocking defects (`Critical`/`High`/`Medium` -> `REVISE`) from intentional spec choices. If Pass 1 uncovered a questionable spec assumption (e.g., unit conversion, edge-case copy, legacy row semantics), record it explicitly under `Spec-Smell Advisories` in `§2.3` even when returning `accept`.
+- **Physical Isolation**: Do **NOT** read `spec.md`, do **NOT** run Gradle, PITest, Roborazzi, or emulator probes, and do **NOT** fill out the 4-level rubric. Spend 100% of attention hunting concrete defects within the diff's real blast radius.
+- **Incisive QA Posture + Concrete Failure Filter**: Act as an incisive Senior QA / Staff Reviewer: do not take the diff at face value, and assume an untouched caller or edge branch may break until verified. **Never** invent artificial out-of-scope scenarios or block on style nitpicks. Raise `PHASE_3A_VERDICT: REVISE` **only** when you can document a concrete, realistic failure chain citing:
+  1. **Exact `file:line`** (including untouched callers/observers outside the diff),
+  2. **Concrete realistic trigger** (input, exception, lifecycle/config change, network/DB state), and
+  3. **Observable broken outcome** (crash, wrong data/UI, redundant refresh/recomposition loop, sticky wrong state, security/data loss, or broken `@Preview`).
+  If no concrete failure chain exists after completing all 3 traces below, return `PHASE_3A_VERDICT: CLEAN`.
+- **3 Mandatory Mechanical Traces** *(every trace MUST be marked `Executed` or `Inspected` — or explicitly justified `N/A` only when that layer is untouched; never `Pending`)*:
+  1. **Untouched-Caller Ripple Trace**: For every modified `UiState` field, `AndroidManifest.xml` flag, navigation route/argument, or Room column/DAO contract, search (`git grep` or native codebase search) and read all untouched callers/observers (`LaunchedEffect`, retained ViewModels, Workers, Repositories, DAOs) to verify no branch is left inconsistent or triggers redundant/stale side effects.
+  2. **SDK Callback & Failure-Path Trace**: Inspect every `catch`, `else`, early `return`, and Android platform callback (`ConnectivityManager`, `FusedLocationProvider`, `Lifecycle`, `SavedStateHandle`, `callbackFlow`) touched by the diff for transient nulls, sticky error states, unclosed flows, or swallowed `CancellationException`.
+  3. **State/Data Continuity & Preview Trace**: Verify legacy pre-migration Room row semantics when `ROOM_MIGRATION_CHANGED=true`, concurrent full-row `@Insert(REPLACE)` vs targeted `UPDATE` races, `SavedStateHandle` cold-restore invariants, and `@Preview` theme/wrapper fidelity (e.g., Dark/Light/RTL/Font-2.0x not pinned to a hardcoded light layout).
+- **Fail-Fast Short-Circuit**: If Phase 3A finds any `Critical`/`High`/`Medium` defect, return `PHASE_3A_VERDICT: REVISE` with a surgical `Implementation Repair Brief` immediately so `workflow-orchestrator` routes straight back to Stage 2 without wasting time on Gradle/Roborazzi/emulator probes against buggy code. If clean, return `PHASE_3A_VERDICT: CLEAN` with concise SHA-tied trace evidence (and any `Low` / `Spec-Smell` notes) to pass into Phase 3B.
+
+### Phase 3B — `mode: qa-verify` (Spec Fidelity, Compiler/Tests, Manifest Gates & Level 4 Runtime)
+Runs in a **fresh clean context** only after Phase 3A returns `CLEAN` (or directly on pure Markdown/comment-only deltas).
+
+1. Read `AGENTS.md`, `CONSTRAINTS.md`, **[Architecture, Anti-Slop, Compose Perf & Memory Audit Checklist](references/architecture-solid-audit.md)**, `docs/features/<feature-id>/spec.md` (plus `pr-review.md` in `review-fix` mode, `DESIGN.md` when UI is involved, and layer-specific skills JIT).
+2. Inspect the Orchestrator-captured `static-audit.mjs` **Enforcement Manifest** (`PITEST_REQUIRED`, `PITEST_TARGETS`, `SNAPSHOT_VISUAL_AUDIT_REQUIRED`, `ROOM_MIGRATION_CHANGED`) plus all `[BLOCKERS]` and `[WARNINGS]`.
+3. **Mandatory Manifest Executions (Zero LLM Discretion)**:
+   - Whenever `PITEST_REQUIRED=true`, you **MUST** execute scoped PITest per **[Scoped Mutation Testing Protocol](references/mutation-testing.md)** across **every** target in `PITEST_TARGETS` — never mark `SKIPPED (not requested in spec.md)`.
+   - Whenever `SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`, you **MUST** visually inspect **every** changed Roborazzi PNG via `read_file` (prioritizing Light, Dark, RTL, and Font 2.0x variants) and record `Inspected` findings.
+4. Execute Levels 1–4 below, carry forward Phase 3A's 3 mechanical trace evidences into `§3.2` (plus any `Spec-Smell Advisories` in `§2.3`), and return the complete structured `validation-report.md` (`accept` | `revise` | `block`).
 
 ---
 

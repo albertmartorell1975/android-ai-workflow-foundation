@@ -79,8 +79,14 @@ node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<
 # Fail-closed: if static-audit.mjs exits non-zero or omits the Enforcement Manifest, HALT and escalate — never invoke workflow-validator or evaluate ACCEPT without a complete manifest.
 ```
 
-### 2. Compatible Emulator Auto-Start & Pre-Install (`UI Involved: yes` and NOT Fast Path)
-Skip emulator startup if `UI Involved: no` or if Fast Path applies (`complexity == "low"` with no UI/navigation/state/migration changes, or bounded non-UI/non-state `review-fix` delta):
+### 2. Phase 3A — Clean-Context Incisive Bug-Hunt (`workflow-validator` · `mode: bug-hunt`)
+Run on **every feature and `review-fix` round** whose diff touches any code, resource, manifest, or build file (including `complexity == "low"` and Fast Path; skip only for pure Markdown/comment-only deltas):
+- Invoke read-only `workflow-validator` in a **fresh clean context** with `mode: bug-hunt`, passing `.worktrees/impl-<feature-id>`, `VALIDATED_SHA`, and the `static-audit.mjs` Enforcement Manifest — **withholding `spec.md`** and **before** starting the emulator.
+- Verify deterministic zero-mutation immediately upon return (`git -C .worktrees/impl-<feature-id> status --porcelain` empty and `HEAD == VALIDATED_SHA`).
+- **Fail-Fast Short-Circuit**: If Phase 3A returns `PHASE_3A_VERDICT: REVISE`, skip emulator startup and Phase 3B, and route immediately to the bounded Repair Loop below. Only when Phase 3A returns `PHASE_3A_VERDICT: CLEAN` proceed to Step C.3 & Step C.4.
+
+### 3. Compatible Emulator Auto-Start & Pre-Install (Only After Phase 3A `CLEAN`, When `UI Involved: yes` and NOT Fast Path)
+Skip emulator startup if `UI Involved: no` or if Fast Path applies (`complexity == "low"` with `UI Involved: no`, or bounded non-UI/non-state `review-fix` delta):
 - Resolve running/compatible emulator (ignores physical USB devices):
   ```bash
   node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs --resolve
@@ -89,25 +95,25 @@ Skip emulator startup if `UI Involved: no` or if Fast Path applies (`complexity 
   ```bash
   node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs --wait-boot
   ```
-- If `STATUS=ALREADY_RUNNING` or `STATUS=STARTED`, pre-install the compiled APK directly from `.worktrees/impl-<feature-id>/app/build/outputs/apk/` onto `EMULATOR_SERIAL` (`adb -s <EMULATOR_SERIAL> install -r "<APK_FILE>"`) and pass `EMULATOR_SERIAL` + `VALIDATED_SHA` + Fast Path status to `workflow-validator`.
+- If `STATUS=ALREADY_RUNNING` or `STATUS=STARTED`, pre-install the compiled APK directly from `.worktrees/impl-<feature-id>/app/build/outputs/apk/` onto `EMULATOR_SERIAL` (`adb -s <EMULATOR_SERIAL> install -r "<APK_FILE>"`) and pass `EMULATOR_SERIAL` + `VALIDATED_SHA` + Fast Path status + Phase 3A's 3 trace evidences to Phase 3B (`mode: qa-verify`).
 - If `STATUS=SKIPPED_HEADLESS`, record Level 4 as `SKIPPED (headless)`.
 
-### 3. Post-Validator Read-Only Integrity Check, Completeness Gate & Hygiene Reset
-Immediately after `workflow-validator` returns:
+### 4. Phase 3B (`mode: qa-verify`), Read-Only Integrity Check, Completeness Gate & Hygiene Reset
+Invoke a **second fresh clean-context** read-only `workflow-validator` with `mode: qa-verify` (passing `spec.md`, `VALIDATED_SHA`, Fast Path status, the Enforcement Manifest, `EMULATOR_SERIAL`, and Phase 3A's 3 mechanical trace results). Immediately after Phase 3B returns:
 1. Verify deterministic zero-mutation on `.worktrees/impl-<feature-id>`:
    ```bash
    git -C .worktrees/impl-<feature-id> status --porcelain
    git -C .worktrees/impl-<feature-id> rev-parse HEAD
    ```
    If `status` is non-empty or `HEAD != VALIDATED_SHA`, **HALT immediately** (do **NOT** proceed to `ACCEPT` or Step D Consolidation; note that `git checkout -- .` cannot undo an unintended commit). Restore the worktree strictly to `VALIDATED_SHA` (or re-run validation on the intended commit) and escalate the read-only integrity breach to the developer before continuing.
-2. Run the **Mechanical `ACCEPT` Completeness Gate** (bounded by `MAX_COMPLETENESS_RETRIES = 1`, independent of `MAX_REPAIR_ATTEMPTS`): if the Validator returned `ACCEPT`, verify that (a) when `PITEST_REQUIRED=true`, **every** module/target in `PITEST_TARGETS` has `Executed` evidence (reject `SKIPPED`, `Pending`, omitted, or partial runs); (b) when `SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`, **every** PNG listed in the manifest has `Inspected` visual evidence; and (c) at least `3` Pass-1 Blind-First adversarial hypotheses appear in `§3.2` and each is marked `Executed` or `Inspected` (reject `Pending`/unverified hypotheses). If any check fails, **refuse `ACCEPT`** and re-invoke `workflow-validator` (or escalate to `needs_human_review` if `MAX_COMPLETENESS_RETRIES` is exhausted).
+2. Run the **Mechanical `ACCEPT` Completeness Gate** (bounded by `MAX_COMPLETENESS_RETRIES = 1`, independent of `MAX_REPAIR_ATTEMPTS`): if the Validator returned `ACCEPT`, verify that (a) when `PITEST_REQUIRED=true`, **every** module/target in `PITEST_TARGETS` has `Executed` evidence (reject `SKIPPED`, `Pending`, omitted, or partial runs); (b) when `SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`, **every** PNG listed in the manifest has `Inspected` visual evidence; and (c) all **3 Phase 3A mandatory mechanical traces** (`Untouched-Caller Ripple Trace`, `SDK Callback & Failure-Path Trace`, `State/Data Continuity & Preview Trace`) appear in `§3.2` marked `Executed` or `Inspected` (or explicitly justified `N/A` when that layer is untouched — reject `Pending`/omitted traces). If any check fails, **refuse `ACCEPT`** and re-invoke `workflow-validator` (or escalate to `needs_human_review` if `MAX_COMPLETENESS_RETRIES` is exhausted).
 3. If an emulator was used, reset hygiene and **leave the emulator open**:
    ```bash
    node .agents/skills/workflow-validator/scripts/run-probe.mjs --reset-only --device=<EMULATOR_SERIAL>
    ```
 4. Persist `docs/features/<feature-id>/validator/validation-report.md` from the Validator's output.
 
-### 4. Verdict Transitions
+### 5. Verdict Transitions
 - **Verdict `ACCEPT`**: Only after passing both the Read-Only Integrity Check and the Mechanical `ACCEPT` Completeness Gate above, honor `require_review_after: "validator"` if set, then proceed to Step D (Consolidation).
 - **Verdict `REVISE` (`repair_attempts < MAX_REPAIR_ATTEMPTS`)**:
   - Re-invoke `workflow-implementer` directly inside the existing `.worktrees/impl-<feature-id>` with the Repair Brief (preserving warm Gradle cache).
@@ -175,7 +181,7 @@ When the developer conducts code review on an open PR (across 1 or $N$ review ro
    Hydrate local files (`local.properties`, `.env`, `keystore.properties`, `app/google-services.json`).
 3. **Subagent Execution Chain**:
    - 🟡 **Implementer**: Applies fixes from `pr-review.md` (`PR Review Round #N`), keeps KDoc synchronized, runs `static-audit.mjs` + `@compiler`, and commits to `wt/impl-<feature-id>`.
-   - 🟢 **Validator**: Capture the deterministic Enforcement Manifest via `static-audit.mjs` (fail-closed if missing/non-zero), audit read-only inside the same `.worktrees/impl-<feature-id>` (with pre/post `git status` + `HEAD SHA` integrity guard and the Step C **Mechanical `ACCEPT` Completeness Gate**; **Fast Path** applies only when the Round `#N` delta touches no navigation/routes, persistable state, Room migrations, or visual UI layout **and** prior Level 4 runtime verification was actually `Executed` and `PASS` — never carry forward a prior `SKIPPED` result). Bounded repair loop applies (`MAX_REPAIR_ATTEMPTS = 2`).
+   - 🟢 **Validator (Phase 3A `bug-hunt` → Phase 3B `qa-verify`)**: Capture the deterministic Enforcement Manifest via `static-audit.mjs` (fail-closed if missing/non-zero), run read-only **Phase 3A (`mode: bug-hunt`)** on any Round `#N` code/XML/Gradle delta (fail-fast `REVISE` if a concrete blast-radius defect is found), and when `CLEAN` run **Phase 3B (`mode: qa-verify`)** inside the same `.worktrees/impl-<feature-id>` (with pre/post `git status` + `HEAD SHA` integrity guard on both phases and the Step C **Mechanical `ACCEPT` Completeness Gate**; **Fast Path** applies to Phase 3B only when the Round `#N` delta touches no navigation/routes, persistable state, Room migrations, or visual UI layout **and** prior Level 4 runtime verification was actually `Executed` and `PASS` — never carry forward a prior `SKIPPED` result). Bounded repair loop applies (`MAX_REPAIR_ATTEMPTS = 2`).
 4. **Incremental Consolidation & PR Update**:
    - Run the mandatory **Protected-Path Consolidation Diff Guard** from Step D (`git diff --name-only feature/<feature-id>..wt/impl-<feature-id>`).
    - Merge `wt/impl-<feature-id>` into `feature/<feature-id>` applying **only the Round `#N` delta** via atomic layer commits (`refactor(domain)`, `refactor(data)`, `fix(ui)`, `docs`), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`).

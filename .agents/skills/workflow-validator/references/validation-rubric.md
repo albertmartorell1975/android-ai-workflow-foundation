@@ -26,14 +26,43 @@ Return this structured evaluation directly to **`workflow-orchestrator`** (which
 - **Low (Non-Blocking — NEVER triggers `revise`)**: Minor style/naming preference, member ordering, cross-OS advisory, or optional improvement outside `<feature-id>` scope. Record strictly under `Follow-ups & Non-Blocking Observations`.
 
 ### Review Convergence Rules
-- Your recommendations are also scope: **never** demand out-of-scope hardening or refactors as a condition for `accept`.
+- Your recommendations are also scope: **never** demand unrelated out-of-scope hardening or refactors as a condition for `accept`.
+- **Blast-Radius Exception**: A concrete functional regression, stale-state bug, or redundant side-effect loop triggered in an **untouched caller or observer** by the current diff IS in-scope and blocking (`Medium`/`High` -> `REVISE`), provided it cites exact `file:line`, concrete realistic trigger, and observable broken outcome.
 - **Never** reopen previously resolved findings without new evidence tied to the current commit SHA.
 - Escalate non-converging loops or disproportionate diff growth to the human developer.
 
 ### Verdict Rules
-- **`accept`**: Zero `Critical`, `High`, or `Medium` findings; SHA-tied `Verification & Edge-Case Audit` table (§3.2) populated with honest `Executed`/`Inspected`/`Inferred`/`Pending` statuses **including >= 3 Pass-1 Blind-First Adversarial Failure Hypotheses each verified as `Executed` or `Inspected`** (never `Pending`); scoped PITest `Executed` for **every** target in `PITEST_TARGETS` whenever `static-audit.mjs` reports `PITEST_REQUIRED=true`; **every** PNG in `SNAPSHOT_VISUAL_AUDIT_REQUIRED` visually `Inspected` via `read_file`; Level 4 Matrix (§3.3) populated when Level 4 ran on stateful UI. *(Orchestrator mechanically rejects `ACCEPT` — bounded by `MAX_COMPLETENESS_RETRIES = 1`, then escalates to `needs_human_review` — if any of these manifest gates are omitted or partial.)*
-- **`revise`**: Fixable blocking findings exist. Include a minimal, surgical `Implementation Repair Brief` (§4).
-- **`block`**: Fundamental architectural/security blocker, wrong feature, missing spec, or unsafe repo state.
+- **Phase 3A (`mode: bug-hunt`)**:
+  - **`PHASE_3A_VERDICT: CLEAN`**: All 3 mandatory mechanical traces (`Untouched-Caller Ripple Trace`, `SDK Callback & Failure-Path Trace`, `State/Data Continuity & Preview Trace`) completed (`Executed`/`Inspected`, or explicitly justified `N/A` when that layer is untouched — never `Pending`) with zero concrete `Critical`/`High`/`Medium` failure chains. Proceeds to Phase 3B.
+  - **`PHASE_3A_VERDICT: REVISE`**: At least one concrete, realistic failure chain (`file:line` + trigger + observable broken outcome) found. Short-circuits directly to Stage 2 Repair Brief without running Phase 3B Gradle/Roborazzi/emulator checks.
+- **Phase 3B (`mode: qa-verify`)**:
+  - **`accept`**: Zero `Critical`, `High`, or `Medium` findings; SHA-tied `Verification & Edge-Case Audit` table (§3.2) populated with honest `Executed`/`Inspected`/`Inferred`/`Pending` statuses **including all 3 Phase 3A mechanical traces each marked `Executed`/`Inspected` (or explicitly justified `N/A` when that layer is untouched — never `Pending`)**; scoped PITest `Executed` for **every** target in `PITEST_TARGETS` whenever `static-audit.mjs` reports `PITEST_REQUIRED=true`; **every** PNG in `SNAPSHOT_VISUAL_AUDIT_REQUIRED` visually `Inspected` via `read_file`; Level 4 Matrix (§3.3) populated when Level 4 ran on stateful UI. *(Orchestrator mechanically rejects `ACCEPT` — bounded by `MAX_COMPLETENESS_RETRIES = 1`, then escalates to `needs_human_review` — if any of these manifest gates are omitted or partial.)*
+  - **`revise`**: Fixable blocking findings exist. Include a minimal, surgical `Implementation Repair Brief` (§4).
+  - **`block`**: Fundamental architectural/security blocker, wrong feature, missing spec, or unsafe repo state.
+
+---
+
+## 2.5 Mandatory Phase 3A Output Format (`mode: bug-hunt`)
+
+Return this compact structure directly to `workflow-orchestrator` (never write files):
+
+```markdown
+🟢 / 🔴 `[VALIDATOR · workflow-validator · Phase 3A: bug-hunt]`
+- **PHASE_3A_VERDICT**: `CLEAN` | `REVISE`
+- **Reviewed SHA**: `<short-sha>`
+
+### Mandatory Mechanical Traces
+1. **[Trace 1 — Untouched-Caller Ripple Trace]** (`Executed` / `Inspected` / `N/A — <reason>`): `<PASS / FAIL — exact callers/observers searched & checked>`
+2. **[Trace 2 — SDK Callback & Failure-Path Trace]** (`Executed` / `Inspected` / `N/A — <reason>`): `<PASS / FAIL — exact catch/else/return/callbacks audited>`
+3. **[Trace 3 — State/Data Continuity & Preview Trace]** (`Executed` / `Inspected` / `N/A — <reason>`): `<PASS / FAIL — migrations, REPLACE vs UPDATE, SavedStateHandle, @Preview wrappers>`
+
+### Blocking Failure Chains *(Required only if `REVISE` — omit if `CLEAN`)*
+1. **[<Severity>] `<file:line>`** — **Trigger:** `<concrete input/lifecycle/error>` → **Broken outcome:** `<observable defect>` → **Smallest fix:** `<minimal surgical fix>`
+
+### Non-Blocking Notes / Spec-Smell Advisories *(Optional — never triggers `REVISE`)*
+- <None or concise low-priority notes>
+```
+*(If `PHASE_3A_VERDICT` is `REVISE`, append the standard `## 4. Implementation Repair Brief` block below.)*
 
 ---
 
@@ -78,7 +107,7 @@ Return this structured evaluation directly to **`workflow-orchestrator`** (which
 *(List dead code, speculative wrappers, redundant helpers, or forbidden-zone KDoc that should be deleted/simplified. Write "None — diff is minimal and proportionate." if clean.)*
 
 ### 2.3 Follow-ups, Spec-Smell Advisories & Non-Blocking Observations (Low / Out-of-Scope)
-*(Never triggers `REVISE`. Record minor naming/style observations, cross-OS advisories, Pass-1 `Spec-Smell Advisories` where `spec.md` itself may have a blind spot, or out-of-scope follow-ups for human review. Write "None." if genuinely zero.)*
+*(Never triggers `REVISE`. Record minor naming/style observations, cross-OS advisories, Phase 3A `Spec-Smell Advisories` where `spec.md` itself may have a blind spot, or out-of-scope follow-ups for human review. Write "None." if genuinely zero.)*
 
 ---
 
@@ -98,14 +127,14 @@ Return this structured evaluation directly to **`workflow-orchestrator`** (which
 
 ---
 
-## 3.2 Verification & Edge-Case Audit (SHA `<short-sha>`) *(Mandatory before `accept` — must include >= 3 Pass-1 Blind-First Adversarial Probes)*
+## 3.2 Verification & Edge-Case Audit (SHA `<short-sha>`) *(Mandatory before `accept` — must include all 3 Phase 3A Mechanical Traces)*
 
-| Check / Adversarial Hypothesis Probed | Verification Type (`Executed` / `Inspected` / `Inferred` / `Pending`) | Result | Concise Evidence |
+| Check / Mechanical Trace Probed | Verification Type (`Executed` / `Inspected` / `N/A` / `Inferred` / `Pending`) | Result | Concise Evidence |
 | :--- | :---: | :---: | :--- |
 | `static-audit.mjs --base <ref>` | `Executed` | `PASS` | `0 blockers, N warnings, PITEST_REQUIRED=..., SNAPSHOT_VISUAL_AUDIT_REQUIRED=... @ <short-sha>` |
-| `[Pass-1 Hypothesis 1] <Concrete failure mode actively attempted>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, mutation, or runtime proof>` |
-| `[Pass-1 Hypothesis 2] <Concrete failure mode actively attempted>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, mutation, or runtime proof>` |
-| `[Pass-1 Hypothesis 3] <Concrete failure mode actively attempted>` | `Executed` / `Inspected` | `PASS` / `FAIL` | `<Exact command, file:line, mutation, or runtime proof>` |
+| `[Phase 3A · Trace 1 — Untouched-Caller Ripple Trace]` | `Executed` / `Inspected` / `N/A` | `PASS` / `FAIL` / `N/A` | `<Untouched observers/callers searched & verified or justified N/A>` |
+| `[Phase 3A · Trace 2 — SDK Callback & Failure-Path Trace]` | `Executed` / `Inspected` / `N/A` | `PASS` / `FAIL` / `N/A` | `<Exact catch/else/return/SDK callbacks verified or justified N/A>` |
+| `[Phase 3A · Trace 3 — State/Data Continuity & Preview Trace]` | `Executed` / `Inspected` / `N/A` | `PASS` / `FAIL` / `N/A` | `<Legacy rows, REPLACE vs UPDATE, SavedStateHandle, @Preview wrappers verified or justified N/A>` |
 
 ---
 

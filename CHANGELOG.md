@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.4.0] - 2026-12-22
+
+Structural two-phase isolation of `workflow-validator` (`Phase 3A: bug-hunt` → `Phase 3B: qa-verify`) eliminating QA-checklist saturation and confirmation bias without adding a fourth subagent, paired with 3 mandatory mechanical blast-radius traces and cross-provider / cross-OS alignment.
+
+### Added
+* **Two-Phase Isolated Validation (`workflow-validator` v3.4.0, `workflow-orchestrator` v3.4.0):** Splits validation into two separate fresh clean-context invocations of the same read-only `workflow-validator` role inside `.worktrees/impl-<id>`:
+  * **Phase 3A (`mode: bug-hunt`):** Runs on every feature and `review-fix` round touching code, resources, manifests, or build files (including `complexity: low` and Fast Path; skipped only for pure Markdown/comment-only deltas), physically withholding `spec.md`, Gradle, Roborazzi, PITest, and emulator work. Uses an incisive QA posture backed by a concrete failure-chain filter (`file:line` + realistic trigger + observable broken outcome) across **3 mandatory mechanical traces**: (1) *Untouched-Caller Ripple Trace*, (2) *SDK Callback & Failure-Path Trace*, and (3) *State/Data Continuity & Preview Trace*. Short-circuits fail-fast (`PHASE_3A_VERDICT: REVISE`) directly back to Stage 2 before booting emulators or running slow QA suites on defective code.
+  * **Phase 3B (`mode: qa-verify`):** Runs in a second fresh clean context only after Phase 3A returns `CLEAN`, verifying `spec.md` / `pr-review.md` fidelity, mandatory scoped PITest (`PITEST_REQUIRED=true`), `read_file` visual inspection of changed Roborazzi PNGs (`SNAPSHOT_VISUAL_AUDIT_REQUIRED > 0`), `@compiler` / Lint XML, Architecture/Perf/Memory, and Level 4 emulator probes (`run-probe.mjs`) or Fast Path.
+* **Compact Phase 3A Output Format (`validation-rubric.md`):** Standardizes `PHASE_3A_VERDICT: CLEAN | REVISE` and integrates all 3 Phase 3A mechanical trace evidences into `§3.2` of `validation-report.md`.
+
+### Changed
+* **Blast-Radius Exception in Review Convergence (`workflow-validator`, `validation-rubric.md`):** Clarified that real functional regressions, stale-state bugs, or redundant side-effect loops triggered in untouched callers/observers by the current diff are in-scope and blocking (`Medium`/`High` -> `REVISE`), never dismissed as out-of-scope follow-ups.
+* **Mechanical `ACCEPT` Completeness Gate & Pre-3B Emulator Gating (`workflow-orchestrator`, `worktree-lifecycle.md`, `pr-review-loop.md`):** Updated Orchestrator to defer `ensure-emulator.mjs` / APK pre-install until Phase 3A returns `CLEAN`, enforce the zero-mutation `git status` + `HEAD SHA` guard on both Phase 3A and Phase 3B, and require all 3 Phase 3A mechanical traces to appear in `§3.2` (`Executed`/`Inspected`, or explicitly justified `N/A` when that layer is untouched — never `Pending`).
+* **Cross-Provider & Cross-OS Alignment (`workflow-initializer` v3.1.0, `subagent-providers.md`, `adversarial-stress-audits.md`):** Synchronized `workflow-validator.md` templates across Antigravity/Gemini, Claude Code, and Cursor, documented mandatory separate fresh subagent invocations for 3A vs 3B on all three providers, and standardized caller search instructions on OS-agnostic `git grep` / native codebase search (Windows PowerShell, Linux, macOS).
+
+---
+
 ## [3.3.1] - 2026-12-22
 
 Comprehensive `skills.sh` security audit hardening across all custom Foundation skills (resolving Snyk `E004` / `W011` / `W012` / `W013` and Socket findings with zero harness regression), explicit `require_review_after` checkpoint support during `review-fix`, and full public audit transparency documentation.

@@ -87,8 +87,8 @@ Detection happens on the **next orchestrator invocation** (*"continue"*, *"revie
 `workflow-planner` is never re-run during code review. The loop is strictly `Implementer -> Validator`, and `spec.md` must remain unchanged. Fix material review findings with the smallest correct change (fixing unapplied PR migrations in place instead of stacking patches); never expand scope or reopen previously resolved findings without new evidence. If a comment requires a contract change (new behavior, new acceptance scenario, scope change), stop and escalate to the developer: recommend a new `feature_list.json` entry or an explicit re-plan.
 
 ### Fast Path Eligibility in `review-fix`
-When the Round `#N` delta touches **none** of: navigation/routes, persistable state (`SavedStateHandle`/`rememberSaveable`/Room), database migrations, or visual UI layouts (e.g., symbol renames, KDoc sync, constant extraction, localized mapper/helper cleanup, preview wrapper tweaks), activate **Fast Path** for `workflow-validator`:
-- Run `static-audit.mjs --base feature/<feature-id>` + affected unit tests + Lint XML hunk inspection.
+When the Round `#N` delta touches **none** of: navigation/routes, persistable state (`SavedStateHandle`/`rememberSaveable`/Room), database migrations, or visual UI layouts (e.g., symbol renames, KDoc sync, constant extraction, localized mapper/helper cleanup, preview wrapper tweaks), activate **Fast Path** for **Phase 3B (`qa-verify`)** of `workflow-validator` (while still running **Phase 3A `bug-hunt`** on any code/XML/Gradle delta, skipping 3A only for pure Markdown/comment-only deltas):
+- Run `static-audit.mjs --base feature/<feature-id>` + Phase 3A (`bug-hunt`, if code/XML/Gradle changed) + affected unit tests + Lint XML hunk inspection.
 - Skip redundant full Roborazzi suites and Level 4 emulator probes, recording them as `Carried forward from <prev_sha>` in the SHA-tied verification table.
 
 ### Execution
