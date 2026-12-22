@@ -6,7 +6,7 @@ Execute this runbook whenever `spec.md` declares `UI Involved: yes` and a compat
 
 ## 1. Pre-Conditions, Visual Scope & Black-Box User Flows (`@android-cli`)
 
-1. Verify that the pre-installed application is launched on `<EMULATOR_SERIAL>`, or deploy the hydrated APK artifact located at `app/build/outputs/apk/` using `android run --device=<EMULATOR_SERIAL> --apks=<path>` *(run `android` / `adb` / `run-probe.mjs` with `BypassSandbox: true` when blocked by sandbox local socket restrictions)*.
+1. Verify that the pre-installed application is launched on `<EMULATOR_SERIAL>`, or deploy the hydrated APK artifact located at `app/build/outputs/apk/` using `android run --device=<EMULATOR_SERIAL> --apks=<path>` *(using user-approved local emulator/ADB access when blocked by sandbox local socket restrictions)*.
 2. Execute the feature's `Given / When / Then` Acceptance Scenarios of `docs/features/<feature-id>/spec.md` as black-box `android-cli` journeys (`android layout --device=<EMULATOR_SERIAL> --diff`; see `android-cli` references `journeys.md` and `interact.md`) and verify the flow without crashes.
 3. **Strict Visual Audit Scope (Zero Noise, Zero Quality Loss)**:
    - **Feature-owned screens/states (created or modified by `<feature-id>`)**: Capture `android screen capture --device=<EMULATOR_SERIAL> -o app/build/outputs/<name>.png` on the feature's key visual states (e.g., `Success`, `Error`, Light/Dark when applicable) to inspect edge-to-edge system-bar contrast, clipping, and Stitch / `DESIGN.md` alignment.
@@ -32,7 +32,7 @@ Lifecycle & Process Death runtime probes are **MANDATORY across EVERY stateful s
 
 For **every** screen/state in the Probe Checklist:
 1. Navigate to the target screen and set up its active UI state (e.g., form input, selected tab, detail route) via `adb -s <EMULATOR_SERIAL> shell input` / `android layout --device=<EMULATOR_SERIAL>`.
-2. Run **both Probe 4A and Probe 4B in a single deterministic command** (`BypassSandbox: true`, strictly read-only on the repository):
+2. Run **both Probe 4A and Probe 4B in a single deterministic command** (strictly read-only on the repository, using user-approved local emulator/ADB access when running inside a restricted sandbox):
    ```bash
    node .agents/skills/workflow-validator/scripts/run-probe.mjs \
      --device=<EMULATOR_SERIAL> \

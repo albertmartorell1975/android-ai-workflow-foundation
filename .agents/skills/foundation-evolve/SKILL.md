@@ -22,7 +22,7 @@ Agents MUST invoke this skill automatically before finishing any task if any fil
 ### 2. Manual Promotion
 When the user asks to "evolve the foundation" with a specific skill:
 
-1. **Target Identification**: Locate the local Foundation repository clone (e.g., `c:\Projectes\AI\android-ai-workflow-foundation` on Windows, `/Users/AlbertMartorell/Development/Android/android-ai-workflow-foundation` on macOS, or the user-specified path).
+1. **Target Identification**: Locate the developer's local Foundation repository clone in strict order: first check `FOUNDATION_REPO_PATH` (if set and pointing to a valid clone); only if unset or invalid, fall back to the sibling `../android-ai-workflow-foundation` directory; if neither is valid, ask the developer for the path (never hardcode personal filesystem paths).
 2. **Integrity Lock**: Update the `skills-lock.json` file in the working project with the new/modified skill's SHA-256 hash.
 3. **Skill Extraction**: Copy the requested skill folder from the current project's `.agents/skills/[skill-name]` to the Foundation's `.agents/skills/` directory.
 4. **Manifest Update**: Update the Foundation's `package.json` to include the new skill in the `agent-skills.skills` object if it is a Core or Guardrail skill. Do NOT add optional plugins to the manifest.
