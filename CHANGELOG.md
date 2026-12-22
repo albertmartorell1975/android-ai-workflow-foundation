@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.3.1] - 2026-12-22
+
+Comprehensive `skills.sh` security audit hardening across all custom Foundation skills (resolving Snyk `E004` / `W011` / `W012` / `W013` and Socket findings with zero harness regression), explicit `require_review_after` checkpoint support during `review-fix`, and full public audit transparency documentation.
+
+### Added
+* **Third-Party Skill Security Audits Guide ([`docs/security-audits.md`](docs/security-audits.md)):** Explains how `skills.sh` auditors (**Socket**, **Gen Agent Trust Hub**, and **Snyk Agent Scan**) evaluate agent skills, publishes the complete 23-skill baseline audit matrix, documents every `v3.3.1` fix, and explains intentionally preserved operational warnings (such as `agent-safety-hooks` project-scoped hooks). Linked directly from `README.md`.
+
+### Changed & Fixed
+* **Cancelled-PR Confirmation Guard (`workflow-orchestrator`, `git-governance` — Snyk `E004`):** Replaced automatic deletion of local/remote `feature/<id>` branches on closed-without-merge PRs with mandatory developer confirmation so unmerged work is never destroyed automatically.
+* **Metadata-Only Open PR Discovery & Targeted Feedback Fetch (`workflow-orchestrator`, `git-governance`, `workflow-initializer` — Snyk `W011`):** Separated lightweight metadata listing (`gh pr list`) in Shared Step 0 from targeted `fetch-pr-review.mjs` comment ingestion (run only on a developer-selected PR in `review-fix` mode), removing stale raw `gh api` loops from `github-delivery.md` and `operational-modes.md`.
+* **Least-Privilege Sandbox & Shell Hygiene (`git-governance`, `workflow-orchestrator`, `workflow-validator`, `ensure-emulator.mjs` — Snyk `E004`/`W013`):** Replaced blanket *"retry any failure with `BypassSandbox: true`"* directives with scoped, user-approved host network/credential/ADB access notes, added explicit no-read path-only hydration wording in `worktree-lifecycle.md`, and replaced `shell: process.platform === 'win32'` in `ensure-emulator.mjs` with direct `findEmulatorBinary()` invocation (`shell: false` + AVD regex validation).
+* **Safe Initializer & Agnostic Promotion (`workflow-initializer`, `foundation-evolve`, `workflow-implementer` — Snyk `W012`/`W013`/`W011` & Socket):** Removed autonomous `sudo apt install gh` execution (printing terminal instructions for the developer instead) and `raw.githubusercontent.com/.../develop` fetches from `workflow-initializer`, removed hardcoded personal repository paths from `foundation-evolve`, and reinforced explicit `<untrusted_pr_comment>` untrusted-data boundaries in `workflow-implementer` and `workflow-validator`.
+* **Honoring `require_review_after` in `review-fix` (`workflow-orchestrator`, `pr-review-loop.md`):** Explicitly required `review-fix` rounds to honor configured `"implementer"` / `"validator"` checkpoints (enabling 3-Block model switching during PR review fixes unless explicitly bypassed by the developer).
+
+---
+
 ## [3.3.0] - 2026-12-17
 
 Structural anti-rubber-stamp hardening of `workflow-validator` and `workflow-orchestrator`: Two-Pass Blind-First auditing, deterministic Enforcement Manifest in `static-audit.mjs`, mandatory PITest & Roborazzi PNG visual audits, mechanical `ACCEPT` rejection gate, and explicit 3-Block model guidance (`Model: "inherit"`).

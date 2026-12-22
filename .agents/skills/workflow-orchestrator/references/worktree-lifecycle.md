@@ -36,7 +36,7 @@ git worktree add -B wt/impl-<feature-id> .worktrees/impl-<feature-id> feature/<f
 ```
 
 ### 🛡 Android Environment Hydration (Done Once Per Feature Worktree)
-Git worktrees only check out tracked files. Immediately after creating `.worktrees/impl-<feature-id>`, hydrate git-ignored local Android files from the repository root (guarding each copy with `git check-ignore -q` so an unignored local file never dirties `git status --porcelain`):
+Git worktrees only check out tracked files. Immediately after creating `.worktrees/impl-<feature-id>`, hydrate git-ignored local Android files from the repository root by copying paths directly **without reading, printing, or inspecting their contents** (guarding each copy with `git check-ignore -q` so an unignored local file never dirties `git status --porcelain`; enforced by `block-rm-rf.js`):
 ```bash
 # Bash / macOS / Linux
 for f in local.properties .env keystore.properties; do
@@ -85,7 +85,7 @@ Skip emulator startup if `UI Involved: no` or if Fast Path applies (`complexity 
   ```bash
   node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs --resolve
   ```
-- If `STATUS=NEEDS_START`: launch `<EMULATOR_BIN> -avd <AVD>` as a daemon (`IsDaemon: true`, `BypassSandbox: true`, `WaitMsBeforeAsync: 2000`), then wait for boot:
+- If `STATUS=NEEDS_START`: launch `<EMULATOR_BIN> -avd <AVD>` as a background daemon (using user-approved local emulator access when blocked by sandbox restrictions), then wait for boot:
   ```bash
   node .agents/skills/workflow-orchestrator/scripts/ensure-emulator.mjs --wait-boot
   ```
@@ -179,6 +179,6 @@ When the developer conducts code review on an open PR (across 1 or $N$ review ro
 4. **Incremental Consolidation & PR Update**:
    - Run the mandatory **Protected-Path Consolidation Diff Guard** from Step D (`git diff --name-only feature/<feature-id>..wt/impl-<feature-id>`).
    - Merge `wt/impl-<feature-id>` into `feature/<feature-id>` applying **only the Round `#N` delta** via atomic layer commits (`refactor(domain)`, `refactor(data)`, `fix(ui)`, `docs`), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`).
-   - Push delta to remote: `git push origin feature/<feature-id>` (`BypassSandbox: true`).
-   - If `.coderabbit.yaml` exists at the repository root, trigger incremental CodeRabbit review on the updated PR: `gh pr comment <pr> --body "@coderabbitai review"` (`BypassSandbox: true`).
+   - Push delta to remote: `git push origin feature/<feature-id>`.
+   - Strictly after the final push completes, if `.coderabbit.yaml` exists at the repository root, trigger incremental CodeRabbit review on the updated PR: `gh pr comment <pr> --body "@coderabbitai review"`.
    - Remove `.worktrees/impl-<feature-id>` and delete `wt/impl-<feature-id>`, **staying on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).

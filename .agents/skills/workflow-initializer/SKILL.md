@@ -24,7 +24,7 @@ If you are loaded in a project where `AGENTS.md` is missing, you MUST immediatel
 ### PHASE 1: Mandatory Foundation Deployment
 When this skill is activated, acknowledge the core foundation installed under `.agents/skills/`:
 
-1. **List Active Core Skills**: Read `.agents/skills/README.md` to present a summary of the active Core Workflow Engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `compiler`, `git-governance`, `foundation-evolve`) and Shared Engineering Guardrails (Architecture, Compose, Kotlin, Testing, Hilt, Room). If `.agents/skills/README.md` is missing, fetch it from `https://raw.githubusercontent.com/albertmartorell1975/android-ai-workflow-foundation/develop/.agents/skills/README.md`.
+1. **List Active Core Skills**: Read `.agents/skills/README.md` to present a summary of the active Core Workflow Engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `compiler`, `git-governance`, `foundation-evolve`) and Shared Engineering Guardrails (Architecture, Compose, Kotlin, Testing, Hilt, Room). If `.agents/skills/README.md` is missing, instruct the developer to run `npx skills update` (or `npx skills add albertmartorell1975/android-ai-workflow-foundation -y`) from their terminal.
 
 ### PHASE 2: Stack Auto-Detection & Interactive Selection
 The Foundation uses opinionated, industry-standard engineering defaults (**MVVM with Hybrid UI State**, **Hilt** for DI, **Room** for local database). Optional cloud/navigation plugins (`firebase-*`, `navigation-3`, etc.) live in `.agents/catalog/` so projects only install what they use. Do not quiz the user about core defaults, but **NEVER guess, assume, or bypass asking the user for the target AI Provider or optional catalog plugins**.
@@ -64,14 +64,13 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
      * **Compose & UI**: `compose-animations`, `compose-stability-diagnostics`, `compose-recomposition-performance`, `compose-focus-navigation`, `compose-slot-api-pattern`, `compose-state-deferred-reads`
      * **Kotlin & Profiling**: `kotlin-control-flow`, `kotlin-functions`, `kotlin-multiplatform-expect-actual`, `kotlin-types-value-class`, `perfetto-trace-analysis`, `perfetto-sql`, `r8-analyzer`, `migrate-xml-views-to-jetpack-compose`, `hook-creator`, `skill-creator`
      Ask: *"Which optional plugins would you like to install? (List their names separated by commas, or reply 'None')"*
-   - **Question 3: GitHub CLI Installation (Conditional)**:
-     If `gh` was not detected during auto-inspection, ask:
-     *"GitHub CLI (`gh`) is not installed. Would you like me to install it now via your system package manager (`winget` / `brew` / `apt`) to enable zero-touch Pull Request delivery in publish mode? (Yes / No)"*
+   - **Question 3: GitHub CLI Guidance (Conditional)**:
+     If `gh` was not detected during auto-inspection, inform the developer that GitHub CLI (`gh`) is required for automated Pull Request delivery in `publish` mode and print the platform-appropriate install command for them to run in their own terminal (`winget install --id GitHub.cli` on Windows, `brew install gh` on macOS, or `sudo apt install gh` on Linux) followed by `gh auth login`. **Never** run `sudo` or system package manager installs autonomously from the agent.
 
    *End your turn here. Wait for the user's explicit response before proceeding to PHASE 3.*
 
-3. **Optional Plugin Installation**: For each selected plugin, copy or fetch its `SKILL.md` from `.agents/catalog/[plugin-name]/SKILL.md` (`https://raw.githubusercontent.com/albertmartorell1975/android-ai-workflow-foundation/develop/.agents/catalog/[plugin-name]/SKILL.md`) and write it to `.agents/skills/[plugin-name]/SKILL.md`. If the user answered "None", skip this step.
-4. **GitHub CLI Setup (If Requested)**: If the user answered "Yes" to Question 3, execute the platform-appropriate command (`winget install --id GitHub.cli` on Windows, `brew install gh` on macOS, `sudo apt install gh` on Linux). Once installed, instruct the user to run `gh auth login` in a new terminal to complete the one-time authentication.
+3. **Optional Plugin Installation**: For each selected plugin, copy its `SKILL.md` from the local `.agents/catalog/[plugin-name]/SKILL.md` into `.agents/skills/[plugin-name]/SKILL.md` (or instruct the developer to install it via the official `npx skills add` CLI if `.agents/catalog/` is not present locally — never download unpinned raw scripts or Markdown from mutable branches via `curl`/`raw.githubusercontent.com`). If the user answered "None", skip this step.
+4. **GitHub CLI Setup Reminder**: If `gh` was missing or unauthenticated during inspection, remind the developer to complete installation and run `gh auth login` in their terminal before running `publish` or `review-fix` modes.
 
 ### PHASE 3: Project Customization & Subagent Setup
 > [!IMPORTANT]

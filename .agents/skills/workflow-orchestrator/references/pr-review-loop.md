@@ -3,7 +3,7 @@
 This reference defines how `@workflow-orchestrator` detects GitHub code review feedback, gates dependent features, and runs the `review-fix` loop (Stage 7). It applies to **both** Standalone Mode (Mode A) and Backlog Queue Mode (Mode B).
 
 > [!IMPORTANT]
-> All `gh` and remote `git` commands require network and credentials: run them with `BypassSandbox: true`.
+> Remote `git` (`fetch`, `push`) and `gh` commands require network access and OS credentials; when running inside a restricted sandbox, execute only these specific remote commands with user-approved host network/credential access.
 
 ---
 
@@ -34,7 +34,7 @@ Run before any Mode A or Mode B work:
    gh pr list --state open --base develop --json number,headRefName,reviewDecision,headRefOid
    ```
    - Do **not** automatically fetch PR review comments or conversation text across all open PRs on every routine invocation. Use the open PR list to enforce the `depends_on` PR gate (any open unmerged dependency PR blocks downstream features) and surface open PR numbers to the developer.
-3. **Targeted PR feedback fetch via `fetch-pr-review.mjs`** (`BypassSandbox: true`, run **only** on a specific PR explicitly requested or confirmed by the developer, e.g., when entering `review-fix` mode for PR `#<pr>`):
+3. **Targeted PR feedback fetch via `fetch-pr-review.mjs`** (run **only** on a specific PR explicitly requested or confirmed by the developer, e.g., when entering `review-fix` mode for PR `#<pr>`):
    ```bash
    node .agents/skills/workflow-orchestrator/scripts/fetch-pr-review.mjs --pr <pr> --base-sha <headRefOid>
    ```
@@ -96,6 +96,6 @@ When the Round `#N` delta touches **none** of: navigation/routes, persistable st
 2. Set `feature_list.json` status to `"in_progress"` (`repair_attempts = 0`) and commit the brief.
 3. Rehydrate `.worktrees/impl-<feature-id>` from the tip of `feature/<feature-id>` (see [Worktree Lifecycle](worktree-lifecycle.md), Step E).
 4. Run `workflow-implementer` (code + KDoc sync + `static-audit.mjs` + `@compiler`) -> honor `require_review_after: "implementer"` if set (pausing at `status: "passing"` for model switching/review unless explicitly bypassed by the developer) -> `workflow-validator` (read-only inside `.worktrees/impl-<feature-id>` with Enforcement Manifest capture, pre/post SHA guard, Mechanical `ACCEPT` Completeness Gate, and Fast Path when eligible; `MAX_REPAIR_ATTEMPTS = 2`) -> honor `require_review_after: "validator"` if set.
-5. Consolidate only the Round `#N` delta via atomic layer commits (enforcing the Protected-Path Diff Guard), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`), push to `origin feature/<feature-id>`, trigger incremental CodeRabbit review if `.coderabbit.yaml` exists at the repository root (`gh pr comment <pr> --body "@coderabbitai review"`, `BypassSandbox: true`), clean `.worktrees/impl-<feature-id>`, and **stay on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).
+5. Consolidate only the Round `#N` delta via atomic layer commits (enforcing the Protected-Path Diff Guard), update compact `PROGRESS.md` and `feature_list.json` (`status: "accepted"`, `last_verified_sha`), push to `origin feature/<feature-id>`, and strictly after the final push completes, trigger incremental CodeRabbit review if `.coderabbit.yaml` exists at the repository root (`gh pr comment <pr> --body "@coderabbitai review"`), clean `.worktrees/impl-<feature-id>`, and **stay on `feature/<feature-id>`** in sequential mode (only Parallel Wave mode returns root to `<base_branch>`).
 
 Dependent features stay blocked until the PR has no pending feedback and is merged. Merging is 100% human-owned.
