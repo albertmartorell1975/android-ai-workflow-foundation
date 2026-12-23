@@ -41,8 +41,8 @@ For **every** screen/state in the Probe Checklist:
      --expect-text="<expected visible text or restored input>"
    ```
    - **What `run-probe.mjs` enforces atomically**:
-     - **Probe 4A (Activity Destruction)**: Captures `UI_BEFORE` & `PID_BEFORE`, clears `logcat`, sets `always_finish_activities = 1`, backgrounds via `KEYCODE_HOME`, restores from Recents (locating the task card via `android layout`, never cold `am start`), verifies foreground package restoration + `0` `AndroidRuntime:E`/`JavaBinder:E` crashes + `UI_AFTER` matches `--expect-text`, and **guarantees `always_finish_activities = 0` inside `finally`**.
-     - **Probe 4B (True OS LMK Process Death)**: Captures `UI_BEFORE` & `PID_BEFORE` (must be non-empty), clears `logcat`, backgrounds via `KEYCODE_HOME`, waits for cached state, kills cleanly with `am kill <pkg>` (NEVER `am force-stop`), verifies `pidof` is empty (`killed=true`), restores exclusively via Recents, confirms **`PID_AFTER != PID_BEFORE`**, verifies `0` crashes (`NullPointerException`, `TransactionTooLargeException`, `FAILED BINDER TRANSACTION`), and returns compact `UI_BEFORE` vs `UI_AFTER` text summaries.
+     - **Probe 4A (Activity Destruction)**: Captures `UI_BEFORE`, `PID_BEFORE`, and DropBox `data_app_anr` baseline timestamps, clears `logcat`, sets `always_finish_activities = 1`, backgrounds via `KEYCODE_HOME`, restores from Recents (locating the task card via `android layout`, never cold `am start`), verifies foreground package restoration + `0` `AndroidRuntime:E`/`JavaBinder:E` crashes + `0` new `data_app_anr` / `ActivityManager:E` ANRs + `UI_AFTER` matches `--expect-text`, and **guarantees `always_finish_activities = 0` inside `finally`**.
+     - **Probe 4B (True OS LMK Process Death)**: Captures `UI_BEFORE`, `PID_BEFORE` (must be non-empty), and DropBox `data_app_anr` baseline timestamps, clears `logcat`, backgrounds via `KEYCODE_HOME`, waits for cached state, kills cleanly with `am kill <pkg>` (NEVER `am force-stop`), verifies `pidof` is empty (`killed=true`), restores exclusively via Recents, confirms **`PID_AFTER != PID_BEFORE`**, verifies `0` crashes (`NullPointerException`, `TransactionTooLargeException`, `FAILED BINDER TRANSACTION`) and `0` new `data_app_anr` / `ActivityManager:E` ANRs, surfaces `DROPBOX_PRE_EXISTING_ANRS` if earlier ANRs exist for `<pkg>`, and returns compact `UI_BEFORE` vs `UI_AFTER` text summaries. *(On slow/CPU-throttled debug emulators where ART cold-start verification takes longer than 6 s, pass `--restore-wait-ms=20000`.)*
    - Use `--mode=4a` or `--mode=4b` if you need to re-run only one probe; pass multiple `--expect-text="..."` flags for multi-field state assertions.
 3. **Final Hygiene Cleanup (Mandatory before returning report)**:
    ```bash
@@ -54,6 +54,9 @@ For **every** screen/state in the Probe Checklist:
 
 ---
 
-## 4. Mandatory Reporting
+## 4. Mandatory Reporting & ANR / Crash Visibility Rule
 
-Record every probed screen/state as its own row in the **Level 4 Process Death & Recreation Matrix** (Section 3.3 of [Validation Rubric](validation-rubric.md)). Omitting any stateful screen, non-root route, or persistable interactive state touched by the feature invalidates `accept`.
+1. Record every probed screen/state as its own row in the **Level 4 Process Death & Recreation Matrix** (Section 3.3 of [Validation Rubric](validation-rubric.md)). Omitting any stateful screen, non-root route, or persistable interactive state touched by the feature invalidates `accept`.
+2. **Zero-Silent-ANR Policy**: Whenever **any** ANR, crash, or `data_app_anr` DropBox entry for the app is observed during Level 4 (via `run-probe.mjs` `ANRS` / `DROPBOX_PRE_EXISTING_ANRS` or manual `dumpsys dropbox`):
+   - **In-scope or diff-triggered**: Classify as a blocking **`Critical` / `High`** finding in Section 2.1 (`REVISE`).
+   - **Provably pre-existing & out-of-scope (`WIP=1`)**: Do **NOT** bury it inside Section 2.3 `Low` notes. Record it prominently in the dedicated **Section 2.4 (`⚠️ Runtime Anomalies — Pre-Existing / Out-of-Scope ANRs & Crashes`)** of `validation-report.md` with exact timestamp, PID, `Subject`, key main-thread stack frame (`file:line`), proof that zero frames belong to the feature diff, and a concrete follow-up action — so `workflow-orchestrator` surfaces it unmistakably to the human developer.

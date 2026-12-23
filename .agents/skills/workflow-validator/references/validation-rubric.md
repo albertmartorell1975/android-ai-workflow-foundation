@@ -107,7 +107,10 @@ Return this compact structure directly to `workflow-orchestrator` (never write f
 *(List dead code, speculative wrappers, redundant helpers, or forbidden-zone KDoc that should be deleted/simplified. Write "None — diff is minimal and proportionate." if clean.)*
 
 ### 2.3 Follow-ups, Spec-Smell Advisories & Non-Blocking Observations (Low / Out-of-Scope)
-*(Never triggers `REVISE`. Record minor naming/style observations, cross-OS advisories, Phase 3A `Spec-Smell Advisories` where `spec.md` itself may have a blind spot, or out-of-scope follow-ups for human review. Write "None." if genuinely zero.)*
+*(Never triggers `REVISE`. Record minor naming/style observations, cross-OS advisories, Phase 3A `Spec-Smell Advisories` where `spec.md` itself may have a blind spot, or out-of-scope non-crash follow-ups for human review. Write "None." if genuinely zero. NEVER bury an ANR or crash here — use Section 2.4.)*
+
+### 2.4 ⚠️ Runtime Anomalies (Pre-Existing / Out-of-Scope ANRs & Crashes)
+*(MANDATORY whenever Level 4 runs. If zero crashes and zero new/pre-existing app ANRs or DropBox anomalies were observed, write: "None — 0 crashes and 0 ANR/DropBox entries observed." Whenever ANY ANR, crash, or `data_app_anr` DropBox entry was observed — even if 100% pre-existing and out-of-scope — list it prominently here with: Timestamp, PID, Subject, key main-thread stack frame `file:line`, scope justification, and recommended follow-up feature/action. `workflow-orchestrator` MUST surface this block directly in its user-facing Output Report.)*
 
 ---
 

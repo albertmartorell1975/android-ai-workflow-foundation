@@ -303,6 +303,75 @@ function getCrashLogs(device) {
   return lines.slice(0, 15);
 }
 
+function getAnrLogs(device, pkg) {
+  const raw = adb(device, ['logcat', '-d', 'ActivityManager:E', '*:S'], { allowFail: true });
+  const lines = raw.split(/\r?\n/).map((l) => l.trim());
+  const matches = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes(`ANR in ${pkg}`)) {
+      matches.push(lines[i]);
+      for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
+        if (/Reason:|PID:|Load:/i.test(lines[j])) matches.push(lines[j]);
+      }
+    }
+  }
+  return matches.slice(0, 12);
+}
+
+function getDropboxAnrTimestamps(device) {
+  const raw = adb(device, ['shell', 'dumpsys', 'dropbox', 'data_app_anr'], { allowFail: true, timeoutMs: 10000 });
+  const timestamps = [];
+  const re = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) data_app_anr\b/gm;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    timestamps.push(m[1]);
+  }
+  return timestamps;
+}
+
+function inspectDropboxAnr(device, timestamp, pkg) {
+  const raw = adb(device, ['shell', 'dumpsys', 'dropbox', '--print', timestamp], { allowFail: true, timeoutMs: 12000 });
+  if (!raw || !raw.includes(`Process: ${pkg}`)) return null;
+  const pidMatch = raw.match(/^PID:\s*(\d+)/m);
+  const subjectMatch = raw.match(/^Subject:\s*(.+)$/m);
+  const activityMatch = raw.match(/^Activity:\s*(.+)$/m);
+  const mainIdx = raw.indexOf('"main" prio=');
+  const frames = [];
+  if (mainIdx !== -1) {
+    const mainSlice = raw.slice(mainIdx, mainIdx + 3000).split(/\r?\n/);
+    for (const line of mainSlice) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('at ')) {
+        frames.push(trimmed);
+        if (frames.length >= 4) break;
+      } else if (frames.length > 0 && trimmed === '') {
+        break;
+      }
+    }
+  }
+  const parts = [`DropBox data_app_anr @ ${timestamp}`];
+  if (pidMatch) parts.push(`PID=${pidMatch[1]}`);
+  if (activityMatch) parts.push(`Activity=${activityMatch[1].trim()}`);
+  if (subjectMatch) parts.push(`Subject=${subjectMatch[1].trim()}`);
+  if (frames.length > 0) parts.push(`MainFrames=[${frames.join(' ; ')}]`);
+  return parts.join(' | ');
+}
+
+function collectNewAnrs(device, pkg, beforeTimestamps) {
+  const results = [];
+  const afterTimestamps = getDropboxAnrTimestamps(device);
+  for (const ts of afterTimestamps) {
+    if (!beforeTimestamps.has(ts)) {
+      const summary = inspectDropboxAnr(device, ts, pkg);
+      if (summary) results.push(summary);
+    }
+  }
+  for (const line of getAnrLogs(device, pkg)) {
+    results.push(`Logcat: ${line}`);
+  }
+  return results;
+}
+
 function checkExpectedTexts(uiItems, expectedTexts) {
   if (!expectedTexts.length) return [];
   const haystack = uiItems.join(' | ').toLowerCase();
@@ -313,12 +382,14 @@ function runProbe4A(device, pkg, appLabel, expectedTexts, homeWaitMs, restoreWai
   const pidBefore = getPid(device, pkg);
   const uiBefore = captureUiSummary(device);
   if (!pidBefore) {
-    return { status: 'FAIL', reason: `App ${pkg} is not running before Probe 4A`, pidBefore: '', pidAfter: '', crashes: [], uiBefore, uiAfter: { source: 'none', items: [] }, missingExpected: expectedTexts };
+    return { status: 'FAIL', reason: `App ${pkg} is not running before Probe 4A`, pidBefore: '', pidAfter: '', crashes: [], anrs: [], uiBefore, uiAfter: { source: 'none', items: [] }, missingExpected: expectedTexts };
   }
 
+  const anrBaseline = new Set(getDropboxAnrTimestamps(device));
   adb(device, ['logcat', '-c'], { allowFail: true });
   let restoreResult = { restored: false, topActivity: '', tap: '' };
   let crashes = [];
+  let anrs = [];
   let pidAfter = '';
   let uiAfter = { source: 'none', items: [] };
 
@@ -329,28 +400,31 @@ function runProbe4A(device, pkg, appLabel, expectedTexts, homeWaitMs, restoreWai
     restoreResult = restoreFromRecents(device, pkg, appLabel, restoreWaitMs);
     pidAfter = getPid(device, pkg);
     crashes = getCrashLogs(device);
+    anrs = collectNewAnrs(device, pkg, anrBaseline);
     uiAfter = captureUiSummaryWithRetry(device, 4000);
   } finally {
     adb(device, ['shell', 'settings', 'put', 'global', 'always_finish_activities', '0'], { allowFail: true });
   }
 
   const missingExpected = checkExpectedTexts(uiAfter.items, expectedTexts);
-  const passed = restoreResult.restored && crashes.length === 0 && missingExpected.length === 0;
+  const passed = restoreResult.restored && crashes.length === 0 && anrs.length === 0 && missingExpected.length === 0;
   let reason = 'OK';
   if (!restoreResult.restored) reason = `RESTORE_FAILED (top=${restoreResult.topActivity})`;
   else if (crashes.length > 0) reason = `CRASH_DETECTED (${crashes.length} lines)`;
+  else if (anrs.length > 0) reason = `ANR_DETECTED (${anrs.length} entries)`;
   else if (missingExpected.length > 0) reason = `MISSING_EXPECTED_TEXT (${missingExpected.join(', ')})`;
 
-  return { status: passed ? 'PASS' : 'FAIL', reason, pidBefore, pidAfter, restoreResult, crashes, uiBefore, uiAfter, missingExpected };
+  return { status: passed ? 'PASS' : 'FAIL', reason, pidBefore, pidAfter, restoreResult, crashes, anrs, uiBefore, uiAfter, missingExpected };
 }
 
 function runProbe4B(device, pkg, appLabel, expectedTexts, homeWaitMs, restoreWaitMs) {
   const pidBefore = getPid(device, pkg);
   const uiBefore = captureUiSummary(device);
   if (!pidBefore) {
-    return { status: 'FAIL', reason: `App ${pkg} is not running before Probe 4B`, pidBefore: '', killed: false, pidAfter: '', crashes: [], uiBefore, uiAfter: { source: 'none', items: [] }, missingExpected: expectedTexts };
+    return { status: 'FAIL', reason: `App ${pkg} is not running before Probe 4B`, pidBefore: '', killed: false, pidAfter: '', crashes: [], anrs: [], uiBefore, uiAfter: { source: 'none', items: [] }, missingExpected: expectedTexts };
   }
 
+  const anrBaseline = new Set(getDropboxAnrTimestamps(device));
   adb(device, ['logcat', '-c'], { allowFail: true });
   adb(device, ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
   sleep(homeWaitMs);
@@ -376,6 +450,7 @@ function runProbe4B(device, pkg, appLabel, expectedTexts, homeWaitMs, restoreWai
       pidAfter: pidAfterKill,
       restoreResult: { restored: false, topActivity: '', tap: '' },
       crashes: getCrashLogs(device),
+      anrs: collectNewAnrs(device, pkg, anrBaseline),
       uiBefore,
       uiAfter: { source: 'none', items: [] },
       missingExpected: expectedTexts,
@@ -385,18 +460,20 @@ function runProbe4B(device, pkg, appLabel, expectedTexts, homeWaitMs, restoreWai
   const restoreResult = restoreFromRecents(device, pkg, appLabel, restoreWaitMs);
   const pidAfter = getPid(device, pkg);
   const crashes = getCrashLogs(device);
+  const anrs = collectNewAnrs(device, pkg, anrBaseline);
   const uiAfter = captureUiSummaryWithRetry(device, 5000);
   const missingExpected = checkExpectedTexts(uiAfter.items, expectedTexts);
   const pidChanged = Boolean(pidAfter) && pidAfter !== pidBefore;
 
-  const passed = killed && pidChanged && restoreResult.restored && crashes.length === 0 && missingExpected.length === 0;
+  const passed = killed && pidChanged && restoreResult.restored && crashes.length === 0 && anrs.length === 0 && missingExpected.length === 0;
   let reason = 'OK';
   if (!restoreResult.restored) reason = `RESTORE_FAILED (top=${restoreResult.topActivity})`;
   else if (!pidChanged) reason = `PID_UNCHANGED (${pidBefore} -> ${pidAfter})`;
   else if (crashes.length > 0) reason = `CRASH_DETECTED (${crashes.length} lines)`;
+  else if (anrs.length > 0) reason = `ANR_DETECTED (${anrs.length} entries)`;
   else if (missingExpected.length > 0) reason = `MISSING_EXPECTED_TEXT (${missingExpected.join(', ')})`;
 
-  return { status: passed ? 'PASS' : 'FAIL', reason, pidBefore, killed, pidAfter, restoreResult, crashes, uiBefore, uiAfter, missingExpected };
+  return { status: passed ? 'PASS' : 'FAIL', reason, pidBefore, killed, pidAfter, restoreResult, crashes, anrs, uiBefore, uiAfter, missingExpected };
 }
 
 function resetDeviceHygiene(device) {
@@ -420,6 +497,11 @@ function printProbeResult(label, res) {
   console.log(`  CRASHES: ${res.crashes.length}`);
   if (res.crashes.length > 0) {
     for (const line of res.crashes) console.log(`    ! ${line}`);
+  }
+  const anrs = res.anrs || [];
+  console.log(`  ANRS: ${anrs.length}`);
+  if (anrs.length > 0) {
+    for (const line of anrs) console.log(`    ! ${line}`);
   }
   console.log(`  UI_BEFORE (${res.uiBefore.source}): ${JSON.stringify(res.uiBefore.items)}`);
   console.log(`  UI_AFTER  (${res.uiAfter.source}): ${JSON.stringify(res.uiAfter.items)}`);
@@ -451,6 +533,15 @@ function main() {
   const restoreWaitMs = Number(getArg('restore-wait-ms', '2000'));
 
   console.log(`DEVICE=${device} | PKG=${pkg} | MODE=${mode} | TOP_BEFORE=${topBefore.component || 'unknown'}`);
+  const preExistingTimestamps = getDropboxAnrTimestamps(device);
+  const preExistingPkgAnrs = preExistingTimestamps
+    .slice(-5)
+    .map((ts) => inspectDropboxAnr(device, ts, pkg))
+    .filter(Boolean);
+  console.log(`DROPBOX_PRE_EXISTING_ANRS=${preExistingPkgAnrs.length}`);
+  for (const entry of preExistingPkgAnrs) {
+    console.log(`  ! PRE_EXISTING: ${entry}`);
+  }
 
   let allPassed = true;
   try {

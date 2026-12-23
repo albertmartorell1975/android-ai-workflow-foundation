@@ -3,7 +3,7 @@ name: workflow-validator
 description: Strictly read-only independent Validator subagent for the Android AI Workflow Foundation. Audits implemented features inside the shared hydrated feature worktree across 4 validation levels (Spec & Anti-Slop, Security/Scope, deterministic static-audit + Architecture/Perf/Memory, and Runtime Probes) with strict severity separation, reviewer scope convergence, and SHA-tied verification tables.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.4.0
+  version: 3.4.1
   keywords:
     - validator
     - subagent
@@ -111,7 +111,7 @@ Runs in a **fresh clean context** only after Phase 3A returns `CLEAN` (or direct
 - **Fast Path Eligibility**:
   - `complexity == "low"` with `UI Involved: no` (no UI, navigation, persistable state, or Room migration changes): record Level 4 as `N/A (Fast Path)`.
   - `review-fix` Round `#N` where the delta touches none of navigation/routes, persistable state (`SavedStateHandle`/`rememberSaveable`/Room), Room migrations, or visual UI layout **AND** the prior round's Level 4 probe was actually `Executed` with `PASS`: skip redundant emulator/Roborazzi re-runs and record `Carried forward from <prev_sha>`. If prior Level 4 was `SKIPPED` (no prior execution evidence), do **not** use Fast Path — run Level 4 if an emulator is available, or record `SKIPPED (headless)` explicitly.
-- **Full Level 4 (`UI Involved: yes`, active `emulator-*`, and NOT Fast Path)**: Verify Acceptance Scenarios on the pre-installed APK and execute **Probe 4A** (*Don't keep activities*) + **Probe 4B** (*True Process Death*: `KEYCODE_HOME` -> `am kill` -> Recents restore with `PID_AFTER != PID_BEFORE`) via `node .agents/skills/workflow-validator/scripts/run-probe.mjs` across every stateful screen, non-root route, and critical persistable state touched by the feature (visual screenshots strictly scoped to feature-owned UI; follow **[Runtime & Process Death Probes](references/runtime-process-death-probes.md)**).
+- **Full Level 4 (`UI Involved: yes`, active `emulator-*`, and NOT Fast Path)**: Verify Acceptance Scenarios on the pre-installed APK and execute **Probe 4A** (*Don't keep activities*) + **Probe 4B** (*True Process Death*: `KEYCODE_HOME` -> `am kill` -> Recents restore with `PID_AFTER != PID_BEFORE`) via `node .agents/skills/workflow-validator/scripts/run-probe.mjs` (which atomically checks logcat crashes AND DropBox `data_app_anr` / `ActivityManager:E` ANRs) across every stateful screen, non-root route, and critical persistable state touched by the feature (visual screenshots strictly scoped to feature-owned UI; follow **[Runtime & Process Death Probes](references/runtime-process-death-probes.md)**). **Zero-Silent-ANR Rule**: Any ANR or crash caused by the diff is a blocking `Critical`/`High` finding (`REVISE`); any provably pre-existing, out-of-scope ANR/crash/DropBox event MUST still be surfaced prominently in `§2.4 ⚠️ Runtime Anomalies` (never buried inside `§2.3` `Low` notes).
 - If `UI Involved: no` or no compatible emulator exists, record `SKIPPED (headless)` (never blocks the pipeline).
 
 ---

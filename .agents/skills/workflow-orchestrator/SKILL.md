@@ -3,7 +3,7 @@ name: workflow-orchestrator
 description: Master multi-agent orchestrator for the Android AI Workflow Foundation. Coordinates feature development in Standalone Feature Mode, Backlog Queue Mode (feature_list.json), and GitHub PR delivery across four operational modes (plan, execute, publish, review-fix), managing a single hydrated git worktree per feature and delegating sequentially to workflow-planner, workflow-implementer, and workflow-validator.
 metadata:
   author: Albert Martorell Garcia / Antonio Leiva / Nino Ruano
-  version: 3.4.0
+  version: 3.4.1
   keywords:
     - orchestrator
     - multi-agent
@@ -101,7 +101,7 @@ Exact shell commands for every stage: **[Git Worktree Lifecycle](references/work
 
 ## 6. Output Report & References
 
-Every run ends with the standardized report (`feature`, `complexity`, `session`, `branch`, `status`, `commit`, `evidence`, `pr`).
+Every run ends with the standardized report (`feature`, `complexity`, `session`, `branch`, `status`, `commit`, `evidence`, `pr`). **Zero-Silent-ANR Surfacing Rule (MANDATORY)**: Whenever `validation-report.md` records **any** ANR, crash, or DropBox entry in `§2.4 ⚠️ Runtime Anomalies` (even when `verdict == accept` and the anomaly is provably pre-existing / out-of-scope), the Orchestrator **MUST** surface a dedicated **`⚠️ Runtime Anomalies Detected (ANR / Crash)`** callout directly in the user-facing Output Report — stating root cause, key `file:line`, why it was out-of-scope, and a concrete follow-up action — never omitting it or burying it inside a parenthetical footnote.
 
 * **[Operational Modes & Output Report](references/operational-modes.md)**
 * **[PR Review Loop & `depends_on` Gate](references/pr-review-loop.md)**

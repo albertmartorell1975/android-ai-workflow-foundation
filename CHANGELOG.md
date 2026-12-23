@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.4.1] - 2026-12-23
+
+Deterministic Level 4 ANR & DropBox detection in `run-probe.mjs` paired with a strict **Zero-Silent-ANR** reporting contract across `workflow-validator` and `workflow-orchestrator`, ensuring runtime ANRs and crashes are never buried in low-priority notes or omitted from user-facing reports even when pre-existing and out-of-scope.
+
+### Added
+* **Deterministic ANR & DropBox Capture (`workflow-validator/scripts/run-probe.mjs`):** Snapshots `dumpsys dropbox data_app_anr` baseline timestamps before Probe 4A and Probe 4B, inspects any new app-matching DropBox `data_app_anr` entries (extracting `PID`, `Activity`, `Subject`, and top `"main"` thread stack frames) alongside `ActivityManager:E` logcat ANR lines, prints `DROPBOX_PRE_EXISTING_ANRS` and per-probe `ANRS`, and marks probes `FAIL (ANR_DETECTED)` when a new ANR occurs during execution.
+* **Dedicated Runtime Anomalies Section (`validation-rubric.md`, `runtime-process-death-probes.md`):** Added mandatory `### 2.4 ⚠️ Runtime Anomalies (Pre-Existing / Out-of-Scope ANRs & Crashes)` to `validation-report.md` so provably pre-existing, out-of-scope ANRs and crashes are recorded with timestamp, PID, `Subject`, `file:line`, scope justification, and follow-up action instead of being buried in `§2.3` `Low` notes.
+
+### Changed
+* **Zero-Silent-ANR Surfacing Rule (`workflow-orchestrator` v3.4.1, `operational-modes.md`):** Mandated that whenever `validation-report.md` `§2.4` reports any ANR, crash, or DropBox entry (even on `ACCEPT`), the Orchestrator MUST emit a prominent `⚠️ Runtime Anomalies Detected` block directly in its user-facing Output Report with root cause, `file:line`, and follow-up recommendation.
+* **Slow Debug Cold-Start Guidance (`runtime-process-death-probes.md`):** Documented passing `--restore-wait-ms=20000` to `run-probe.mjs` on CPU-throttled debug emulators where ART cold-start bytecode verification exceeds 6 seconds.
+
+---
+
 ## [3.4.0] - 2026-12-22
 
 Structural two-phase isolation of `workflow-validator` (`Phase 3A: bug-hunt` → `Phase 3B: qa-verify`) eliminating QA-checklist saturation and confirmation bias without adding a fourth subagent, paired with 3 mandatory mechanical blast-radius traces and cross-provider / cross-OS alignment.

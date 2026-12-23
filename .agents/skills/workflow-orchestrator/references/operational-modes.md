@@ -68,3 +68,4 @@ Per feature, report:
 - `commit`: atomic commit hashes or `none`.
 - `evidence`: validation summary and test counts.
 - `pr`: PR URL when published/existing, otherwise `none`.
+- `runtime_anomalies` *(MANDATORY prominent `⚠️ Runtime Anomalies Detected` block whenever `validation-report.md` `§2.4` reports any ANR, crash, or DropBox event — even if pre-existing & out-of-scope on `ACCEPT`)*: exact timestamp, PID, root-cause `file:line`, scope explanation, and concrete follow-up action (e.g., proposing a dedicated queued feature in `feature_list.json` with `complexity: null`). Never bury an ANR or crash inside a footnote or omit it from the user-facing report.
