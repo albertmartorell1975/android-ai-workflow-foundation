@@ -1,7 +1,7 @@
 ---
 name: hilt
 description: Official guidelines, clean architecture boundaries, static graph optimizations, and comprehensive multibinding patterns for the project.
-version: 1.1.0
+version: 1.2.0
 ecosystem: Android, Kotlin, Dagger, Hilt, Jetpack Compose
 keywords:
   - hilt
@@ -40,6 +40,7 @@ Combining interface bindings (`@Binds`) and dynamic provider declarations (`@Pro
 * **Strict Isolation**: Abstract modules must exclusively contain `@Binds`. Kotlin `object` modules must exclusively contain `@Provides`.
 * **No Companion Objects**: Never embed a `companion object` containing `@Provides` methods inside an abstract class.
 * **Explicit Annotations**: You MUST use the `@param:` target prefix (e.g., `@param:ApplicationContext`) for qualifiers in constructors.
+* **Dedicated Qualifier Files**: Declare custom `@Qualifier` annotations with `@Retention(AnnotationRetention.BINARY)` in a dedicated file (e.g., `di/Qualifiers.kt` or domain-grouped `di/<Area>Qualifiers.kt`), never embedded inside `@Module` (`@Provides`/`@Binds`) files.
 
 > **See [Module Optimizations](references/module-optimizations.md)** for exact canonical examples of correct vs wrong module declarations.
 
@@ -87,6 +88,7 @@ The automated assistant or developer MUST verify compliance with this checklist 
 | :--- | :--- |
 | **Strict Module Isolation** | Mappings are abstract using `@Binds`. Creations use Kotlin `object` and `@Provides`. They never coexist in the same class. |
 | **Companion Object Exclusion** | No abstract Hilt module contains an inner `companion object`. |
+| **Dedicated Qualifier Files** | Custom `@Qualifier` annotations use `@Retention(AnnotationRetention.BINARY)` and reside in a dedicated `*Qualifiers.kt` file, never inside `@Module` files. |
 | **Wildcard Suppression** | Every Set or Map multibinding injection target contains `@JvmSuppressWildcards`. |
 | **Empty Multibindings** | Set or Map multibindings that may be empty are abstractly declared using `@Multibinds`. |
 | **Factory Scoping Check** | Coordinators injecting subcomponent-dependent multibound maps are `@Reusable` or completely unscoped. |
