@@ -14,14 +14,58 @@ Never embed a `companion object` containing `@Provides` methods inside an abstra
 2. **Slower Incremental Build Times**: During incremental builds, Kapt or KSP must re-parse and compile the entire enclosing class structure if a single binding in either the parent abstract module or child companion object changes. Purely isolated abstract modules and static object modules allow optimal compiler caching.
 
 ## Rule 3: Kotlin 2.x Explicit Annotation Targets
-When using Hilt qualifiers (like `@ApplicationContext`) or custom qualifiers inside a class constructor's properties, you MUST use the `@param:` target prefix to avoid compilation warnings and ensure future-proof bytecode mapping.
+When using Hilt qualifiers (like `@ApplicationContext`) or custom qualifiers in a **primary constructor**'s properties, use the `@param:` target prefix to avoid compilation warnings and ensure deterministic bytecode mapping. Do **not** use `@param:` on **secondary `@Inject` constructors** (rejected by Kotlin 2.2) and do **not** use `@field:` on `@Inject lateinit var` properties (flagged by Android Lint `FieldSiteTargetOnQualifierAnnotation`).
 
 #### Example: Correct Target Specificity
 ```kotlin
-class WorkScheduler @Inject constructor(
-    @param:ApplicationContext private val context: Context,
-    @param:ApplicationScope private val scope: CoroutineScope
+// Primary constructor: use @param:
+class RemoteConfigRepositoryImpl @Inject constructor(
+    @param:ApplicationScope private val scope: CoroutineScope,
 )
+
+// Secondary @Inject constructor: omit @param:
+class WorkScheduler internal constructor(
+    private val scope: CoroutineScope,
+    private val client: WorkClient,
+) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        @ApplicationScope scope: CoroutineScope,
+    ) : this(scope = scope, client = AndroidWorkClient(context))
+}
+
+// Field injection on Android entry point: omit @field:
+@Inject @ApplicationScope internal lateinit var applicationScope: CoroutineScope
+```
+
+## Rule 4: Deferring Heavy Startup Dependencies (`dagger.Lazy` vs `Provider`)
+Returning `Lazy<T>` from a `@Provides` method is not how Dagger defers instantiation — consumers must accept a deferred boundary (`() -> T`, `dagger.Lazy<T>`, or `Provider<T>`). To centralize DI wiring in Hilt modules and keep data/framework classes and pure-JVM tests free of Dagger imports:
+
+* **Cached heavy singletons (`dagger.Lazy<T>`)**: Accept `dagger.Lazy<T>` in the `object` `*ProvideModule` `@Provides` function and pass `dep::get` as a Kotlin lambda `() -> T` to the consumer. Remove the corresponding `@Binds` entry from the abstract binding module to avoid duplicate bindings.
+* **Dynamic per-call values (`javax.inject.Provider<T>`)**: Use `Provider<T>` when the dependency value can change during the app session and must be re-evaluated on every `.get()`.
+* **Android entry points (`@HiltAndroidApp` / `@AndroidEntryPoint`)**: Field-inject `dagger.Lazy<T>` directly because entry points are not constructed through `@Provides`.
+* **Failure boundary**: When invoking a deferred provider inside a reactive `callbackFlow` or repository boundary, wrap the first call in your error boundary (e.g., `safeSyncCall`) so synchronous initialization failures surface as typed errors instead of crashing long-lived collectors.
+
+```kotlin
+@Module
+@InstallIn(SingletonComponent::class)
+object AppProvideModule {
+
+    @Provides
+    @Singleton
+    fun provideAuthLocalDataSource(
+        db: dagger.Lazy<AppDatabase>,
+    ): AuthLocalDataSource = AuthLocalDataSourceImpl(databaseProvider = db::get)
+}
+
+class AuthLocalDataSourceImpl(
+    private val databaseProvider: () -> AppDatabase,
+) : AuthLocalDataSource {
+    override suspend fun saveUser(user: User) {
+        databaseProvider().userDao().insertUser(user.toEntity())
+    }
+}
 ```
 
 ## Canonical Examples

@@ -1,7 +1,7 @@
 ---
 name: hilt
 description: Official guidelines, clean architecture boundaries, static graph optimizations, and comprehensive multibinding patterns for the project.
-version: 1.2.0
+version: 1.3.0
 ecosystem: Android, Kotlin, Dagger, Hilt, Jetpack Compose
 keywords:
   - hilt
@@ -39,8 +39,9 @@ Combining interface bindings (`@Binds`) and dynamic provider declarations (`@Pro
 
 * **Strict Isolation**: Abstract modules must exclusively contain `@Binds`. Kotlin `object` modules must exclusively contain `@Provides`.
 * **No Companion Objects**: Never embed a `companion object` containing `@Provides` methods inside an abstract class.
-* **Explicit Annotations**: You MUST use the `@param:` target prefix (e.g., `@param:ApplicationContext`) for qualifiers in constructors.
+* **Explicit Annotations (Kotlin 2.x Targets)**: Use the `@param:` target prefix (e.g., `@param:ApplicationContext`) strictly on **primary constructor** properties. On **secondary `@Inject` constructors**, apply qualifiers directly without `@param:` (Kotlin 2.2 forbids `@param:` there). On **field injection** (`@Inject lateinit var`), omit `@field:` (Android Lint `FieldSiteTargetOnQualifierAnnotation` flags it as redundant).
 * **Dedicated Qualifier Files**: Declare custom `@Qualifier` annotations with `@Retention(AnnotationRetention.BINARY)` in a dedicated file (e.g., `di/Qualifiers.kt` or domain-grouped `di/<Area>Qualifiers.kt`), never embedded inside `@Module` (`@Provides`/`@Binds`) files.
+* **Deferred Startup Dependencies (`dagger.Lazy` vs `Provider`)**: To keep heavy singletons (databases, Firebase SDKs, schedulers) off the cold-start main thread without leaking `dagger.Lazy` into data/framework classes, inject `dagger.Lazy<T>` into a `@Provides` method inside an `object` module and pass `dep::get` as a plain `() -> T` lambda to the consumer (reserving `@Inject lateinit var ...: dagger.Lazy<T>` for Android entry points like `Application`). Use `javax.inject.Provider<T>` only for dynamic values re-evaluated on every call.
 
 > **See [Module Optimizations](references/module-optimizations.md)** for exact canonical examples of correct vs wrong module declarations.
 
@@ -89,6 +90,8 @@ The automated assistant or developer MUST verify compliance with this checklist 
 | **Strict Module Isolation** | Mappings are abstract using `@Binds`. Creations use Kotlin `object` and `@Provides`. They never coexist in the same class. |
 | **Companion Object Exclusion** | No abstract Hilt module contains an inner `companion object`. |
 | **Dedicated Qualifier Files** | Custom `@Qualifier` annotations use `@Retention(AnnotationRetention.BINARY)` and reside in a dedicated `*Qualifiers.kt` file, never inside `@Module` files. |
+| **Qualifier Site Targets** | `@param:` used only on primary constructor properties; secondary `@Inject` constructors and `@Inject lateinit var` fields omit `@param:` / `@field:`. |
+| **Deferred Startup DI** | Heavy cold-start singletons are deferred via `dagger.Lazy<T>` (`dep::get` -> `() -> T` inside `@Provides` modules, or `dagger.Lazy<T>` on `Application` entry points), while `HiltWorkerFactory` remains eager. |
 | **Wildcard Suppression** | Every Set or Map multibinding injection target contains `@JvmSuppressWildcards`. |
 | **Empty Multibindings** | Set or Map multibindings that may be empty are abstractly declared using `@Multibinds`. |
 | **Factory Scoping Check** | Coordinators injecting subcomponent-dependent multibound maps are `@Reusable` or completely unscoped. |

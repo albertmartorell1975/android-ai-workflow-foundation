@@ -54,6 +54,8 @@ class MyApplication : Application(), Configuration.Provider {
 }
 ```
 
+> **Startup Performance Note**: Keep `HiltWorkerFactory` eagerly injected during `super.onCreate()` (it holds only a lightweight lazy `Provider` map and guarantees happens-before safety for on-demand `workManagerConfiguration`). Defer heavy startup schedulers/coordinators (e.g., `WorkScheduler`) via `dagger.Lazy<T>` and trigger them asynchronously on `@ApplicationScope` (`Dispatchers.Default`) rather than constructing the full WorkManager/RemoteConfig/Room DI graph on the main thread.
+
 ## 2. Firebase Cloud Messaging (FCM) Integration
 Android services are instantiated directly by the operating system, meaning constructor injection is not possible.
 
