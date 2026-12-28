@@ -32,6 +32,7 @@ Before modifying skills, catalog plugins, templates, or documentation, consult:
 ## Working Rules & Skill Maintenance Protocols
 
 * **Git Policy**: Never execute `git push` or `git merge` without explicit user authorization. Follow Conventional Commits (`feat(skills): ...`, `docs(governance): ...`, `fix(compiler): ...`).
+* **Deterministic Checkpoint & Release Tags**: Merging into `develop` or `main` triggers `.github/workflows/auto-tag.yml` to create an idempotent annotated tag (`dev/v<version>-pr<number>` / `dev/v<version>-<sha>` on `develop`; canonical `v<version>` on `main`) from `package.json`. Keep `package.json` and `CHANGELOG.md` synchronized before merging.
 * **File Modification Guardrail**: ALWAYS use the native file-editing tools of the active AI provider for code/markdown modifications—NEVER use shell commands like `sed`, `awk`, or `cat >` to edit files (prevents IDE desync and data loss):
   - **Antigravity / Gemini**: `edit_file` and `write_file`.
   - **Claude Code**: `Edit` and `Write`.
