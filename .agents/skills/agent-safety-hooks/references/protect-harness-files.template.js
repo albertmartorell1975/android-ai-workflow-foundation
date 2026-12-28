@@ -49,6 +49,11 @@ const INPLACE_EDIT_CMD_RE =
 const GIT_MUTATE_RE =
   /\bgit(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+(?:=\S+)?))*\s+(?:apply\b|restore\b|rm\b|mv\b|checkout\s+(?:[^\s;|&]+\s+)?--(?=\s|$))/i;
 
+const ANDROID_CLI_CMD_RE =
+  /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["'](?:\\|(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)\S+|-v|--verbose))*\s+([a-z-]+)(?:\s+(.*))?$/i;
+
+const OUTPUT_FLAG_RE = /(?:^|\s)(?:--output|-o)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s;|&><]+))/i;
+
 function detectProvider(scriptFilename, payload) {
   const normalized = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
   if (normalized.includes("/.claude/hooks/")) {
@@ -285,6 +290,107 @@ function hasOutputRedirection(segment) {
   return /(?:^|[^<])(?:[0-9]*>>?)/.test(withoutNullRedir);
 }
 
+function isSafeArtifactOutputPath(rawOut) {
+  if (!rawOut || typeof rawOut !== "string") return false;
+  const trimmed = rawOut.trim();
+  if (!trimmed) return false;
+  const slashNorm = trimmed.replace(/\\/g, "/");
+  const lowerRaw = slashNorm.toLowerCase();
+
+  // Reject path traversal escapes out of temp/env variables
+  if (lowerRaw.includes("..")) {
+    const collapsed = normalizePosix(slashNorm).toLowerCase();
+    if (/(?:^|\/)build\/outputs(?:\/|$)/.test(collapsed) && !collapsed.startsWith("..")) {
+      return true;
+    }
+    return false;
+  }
+
+  const collapsed = normalizePosix(slashNorm).toLowerCase();
+  if (/(?:^|\/)build\/outputs(?:\/|$)/.test(collapsed)) {
+    return true;
+  }
+  if (
+    collapsed.startsWith("/tmp/") ||
+    collapsed === "/tmp" ||
+    collapsed.startsWith("/var/tmp/") ||
+    collapsed.startsWith("/private/tmp/") ||
+    collapsed.startsWith("/var/folders/") ||
+    collapsed.startsWith("c:/windows/temp/") ||
+    /^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(collapsed) ||
+    /^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|\/)/.test(lowerRaw)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function checkAndroidCliPolicy(normSegment) {
+  const match = normSegment.match(ANDROID_CLI_CMD_RE);
+  if (!match) {
+    return null;
+  }
+
+  const subcommand = (match[1] || "").toLowerCase();
+  const rest = (match[2] || "").trim();
+
+  // 1. Block production Crashlytics telemetry & Google auth inside subagent worktrees
+  if (subcommand === "signals" || subcommand === "auth") {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'android ${subcommand}'. ` +
+      "Production Crashlytics telemetry and Google authentication are reserved for the main agent in the root workspace."
+    );
+  }
+
+  // Allow help-only lookups cleanly
+  if (/(?:^|\s)(?:-h|--help)(?=\s|$)/i.test(rest)) {
+    return null;
+  }
+
+  // 2. Profiler policy: block standalone heapdump; require git-ignored/temp --output for leakcanary start & systemtrace
+  if (subcommand === "profiler") {
+    if (/^heapdump\b/i.test(rest)) {
+      return (
+        "Blocked by Android AI Workflow Foundation harness protection hook: " +
+        "Standalone 'android profiler heapdump' is disabled in subagent worktrees to prevent large binary dumps. " +
+        "Use 'android profiler leakcanary' with '--output=app/build/outputs/profiler/leakcanary' instead."
+      );
+    }
+
+    const isLeakCanaryStart = /^leakcanary\s+start\b/i.test(rest);
+    const isSystemTraceCapture = /^systemtrace\b/i.test(rest) && !/^systemtrace\s+prepare\b/i.test(rest);
+    if (isLeakCanaryStart || isSystemTraceCapture) {
+      const outMatch = rest.match(OUTPUT_FLAG_RE);
+      const outVal = outMatch ? outMatch[1] || outMatch[2] || outMatch[3] || "" : "";
+      if (!isSafeArtifactOutputPath(outVal)) {
+        return (
+          "Blocked by Android AI Workflow Foundation harness protection hook: " +
+          "'android profiler' captures in subagent worktrees must specify '--output' / '-o' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
+        );
+      }
+    }
+    return null;
+  }
+
+  // 3. Preview render policy: omitting -o uses OS temp dir (safe); explicit -o must stay in git-ignored build/outputs/ or OS temp
+  if (subcommand === "preview" && /^render\b/i.test(rest)) {
+    const outMatch = rest.match(OUTPUT_FLAG_RE);
+    if (outMatch) {
+      const outVal = outMatch[1] || outMatch[2] || outMatch[3] || "";
+      if (!isSafeArtifactOutputPath(outVal)) {
+        return (
+          "Blocked by Android AI Workflow Foundation harness protection hook: " +
+          "'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
+        );
+      }
+    }
+    return null;
+  }
+
+  return null;
+}
+
 function checkProtectedCommand(commandLine, cwd, ctx) {
   if (!commandLine || typeof commandLine !== "string") {
     return null;
@@ -301,11 +407,16 @@ function checkProtectedCommand(commandLine, cwd, ctx) {
     const segment = rawSegment.trim();
     if (!segment) continue;
 
+    const normSegment = segment.replace(/\\/g, "/");
+    const androidCliBlock = checkAndroidCliPolicy(normSegment);
+    if (androidCliBlock) {
+      return androidCliBlock;
+    }
+
     if (!segmentReferencesProtectedPath(segment, cwd, ctx)) {
       continue;
     }
 
-    const normSegment = segment.replace(/\\/g, "/");
     const helperMatch = normSegment.match(SAFE_HELPER_SCRIPT_RE);
     if (helperMatch && !hasOutputRedirection(normSegment) && !SINGLE_PIPE_RE.test(normSegment)) {
       const trailingArgs = (helperMatch[1] || "").trim();

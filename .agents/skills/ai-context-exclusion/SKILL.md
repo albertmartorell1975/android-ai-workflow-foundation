@@ -80,6 +80,7 @@ Convert Gitignore entries into recursive `Read(...)` strings inside the `permiss
 * `**/service-account*.json` → `"Read(**/service-account*.json)"`
 * `/build/` or `build/` → `"Read(./build/**)"`
 * `/.cxx/` → `"Read(./.cxx/**)"`
+* `**/*.perfetto-trace`, `**/*.hprof` → `"Read(**/*.perfetto-trace)"`, `"Read(**/*.hprof)"`
 * `*.iml` → `"Read(./*.iml)"`
 
 **Safe Merging Rule for `.claude/settings.json`**:
@@ -98,6 +99,7 @@ Extract `Read(...)` strings from `permissions.deny` and map back to Gitignore pa
 * `"Read(**/*.jks)"`, `"Read(**/*.keystore)"`, `"Read(**/*.p12)"`, `"Read(**/*.pfx)"` → `**/*.jks`, `**/*.keystore`, `**/*.p12`, `**/*.pfx`
 * `"Read(**/service-account*.json)"` → `**/service-account*.json`
 * `"Read(./build/**)"` or `"Read(./build/*)"` → `/build/`
+* `"Read(**/*.perfetto-trace)"`, `"Read(**/*.hprof)"` → `**/*.perfetto-trace`, `**/*.hprof`
 * `"Read(./*.iml)"` → `*.iml`
 
 ---

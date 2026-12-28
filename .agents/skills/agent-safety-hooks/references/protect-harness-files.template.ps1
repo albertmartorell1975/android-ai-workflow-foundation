@@ -213,6 +213,87 @@ function Test-ProtectedTargetPath {
     return $false
 }
 
+function Test-SafeArtifactOutputPath {
+    param([string]$RawOut)
+    if ([string]::IsNullOrWhiteSpace($RawOut)) { return $false }
+    $trimmed = $RawOut.Trim()
+    $slashNorm = $trimmed.Replace("\", "/")
+    $lowerRaw = $slashNorm.ToLowerInvariant()
+
+    if ($lowerRaw.Contains("..")) {
+        $collapsed = (Normalize-PosixPath $slashNorm).ToLowerInvariant()
+        if (($collapsed -match '(?:^|/)build/outputs(?:/|$)') -and (-not $collapsed.StartsWith(".."))) {
+            return $true
+        }
+        return $false
+    }
+
+    $collapsed = (Normalize-PosixPath $slashNorm).ToLowerInvariant()
+    if ($collapsed -match '(?:^|/)build/outputs(?:/|$)') { return $true }
+    if ($collapsed.StartsWith("/tmp/") -or
+        $collapsed -eq "/tmp" -or
+        $collapsed.StartsWith("/var/tmp/") -or
+        $collapsed.StartsWith("/private/tmp/") -or
+        $collapsed.StartsWith("/var/folders/") -or
+        $collapsed.StartsWith("c:/windows/temp/") -or
+        ($collapsed -match '^[a-z]:/users/[^/]+/appdata/local/temp(?:/|$)') -or
+        ($lowerRaw -match '^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|/)')) {
+        return $true
+    }
+    return $false
+}
+
+function Test-AndroidCliPolicy {
+    param([string]$NormSeg)
+    $androidCmdRe = '(?i)^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["'']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["'']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)\S+|-v|--verbose))*\s+([a-z-]+)(?:\s+(.*))?$'
+    if (-not ($NormSeg -match $androidCmdRe)) {
+        return $null
+    }
+
+    $subcmd = $Matches[1].ToLowerInvariant()
+    $rest = if ($Matches.Count -gt 2 -and $null -ne $Matches[2]) { $Matches[2].Trim() } else { "" }
+
+    if ($subcmd -eq "signals" -or $subcmd -eq "auth") {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'android $subcmd'. Production Crashlytics telemetry and Google authentication are reserved for the main agent in the root workspace."
+    }
+
+    if ($rest -match '(?i)(?:^|\s)(?:-h|--help)(?=\s|$)') {
+        return $null
+    }
+
+    $outputFlagRe = '(?i)(?:^|\s)(?:--output|-o)(?:=|\s+)(?:"([^"]+)"|''([^'']+)''|([^\s;|&><]+))'
+
+    if ($subcmd -eq "profiler") {
+        if ($rest -match '(?i)^heapdump\b') {
+            return "Blocked by Android AI Workflow Foundation harness protection hook: Standalone 'android profiler heapdump' is disabled in subagent worktrees to prevent large binary dumps. Use 'android profiler leakcanary' with '--output=app/build/outputs/profiler/leakcanary' instead."
+        }
+        $isLeakStart = ($rest -match '(?i)^leakcanary\s+start\b')
+        $isTraceCapture = (($rest -match '(?i)^systemtrace\b') -and (-not ($rest -match '(?i)^systemtrace\s+prepare\b')))
+        if ($isLeakStart -or $isTraceCapture) {
+            $outVal = ""
+            if ($rest -match $outputFlagRe) {
+                $outVal = if ($Matches[1]) { $Matches[1] } elseif ($Matches[2]) { $Matches[2] } else { $Matches[3] }
+            }
+            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal)) {
+                return "Blocked by Android AI Workflow Foundation harness protection hook: 'android profiler' captures in subagent worktrees must specify '--output' / '-o' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
+            }
+        }
+        return $null
+    }
+
+    if ($subcmd -eq "preview" -and ($rest -match '(?i)^render\b')) {
+        if ($rest -match $outputFlagRe) {
+            $outVal = if ($Matches[1]) { $Matches[1] } elseif ($Matches[2]) { $Matches[2] } else { $Matches[3] }
+            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal)) {
+                return "Blocked by Android AI Workflow Foundation harness protection hook: 'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
+            }
+        }
+        return $null
+    }
+
+    return $null
+}
+
 function Get-NestedProp {
     param($Obj, [string]$Name)
     if ($null -eq $Obj) { return $null }
@@ -322,6 +403,12 @@ if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhite
         $seg = $rawSeg.Trim()
         if ([string]::IsNullOrWhiteSpace($seg)) { continue }
         $normSeg = $seg.Replace("\", "/")
+
+        $androidCliBlock = Test-AndroidCliPolicy -NormSeg $normSeg
+        if (-not [string]::IsNullOrWhiteSpace($androidCliBlock)) {
+            $blockReason = $androidCliBlock
+            break
+        }
 
         $refsProtected = ($normSeg -match $protectedTextRe)
         if (-not $refsProtected) {

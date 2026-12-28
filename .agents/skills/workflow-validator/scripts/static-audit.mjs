@@ -525,9 +525,21 @@ export function auditDiff({
     const isManifest = lower.endsWith("androidmanifest.xml");
     const isSnapshotPng = /(?:^|\/)snapshots\/.*\.png$/.test(lower);
     const isResponseDtoFile = /(?:^|\/)response\/.*\.kt$/.test(lower);
+    const isProfilerArtifact =
+      lower.endsWith(".perfetto-trace") || lower.endsWith(".hprof");
 
     if (isSnapshotPng) {
       changedSnapshots.push(file);
+    }
+
+    if (isProfilerArtifact && entry.status !== "D") {
+      blockers.push({
+        rule: "PROFILER_ARTIFACT_COMMIT",
+        file,
+        line: 1,
+        message:
+          "Binary profiler artifact (`*.perfetto-trace` / `*.hprof`) must not be committed; write captures strictly to git-ignored `app/build/outputs/profiler/` or OS temp and delete after analysis."
+      });
     }
 
     const fullContent = isCode ? readFile(file) : null;
