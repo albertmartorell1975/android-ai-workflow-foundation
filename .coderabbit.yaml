@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# Merge with Organization/Repository UI settings while letting this file win on defined keys.
+inheritance: true
+
+# Keep PR summaries, walkthroughs, and review comments in Catalan.
+language: "ca"
+
+reviews:
+  # High-signal reviews focused on architecture, security, script correctness, and template integrity.
+  profile: "chill"
+  review_status: true
+  collapse_walkthrough: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^main$"
+      - "^develop$"
+
+  # Exclude license, lockfiles, and binary assets from AI review noise.
+  path_filters:
+    - "!LICENSE"
+    - "!package-lock.json"
+    - "!**/*.png"
+    - "!**/*.webp"
+    - "!**/*.svg"
+
+  tools:
+    gitleaks:
+      enabled: true
+    yamllint:
+      enabled: true
+    markdownlint:
+      enabled: false
+
+knowledge_base:
+  # Single Source of Truth: delegate all maintenance protocols and security boundaries to Foundation docs.
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "docs/security.md"
+  learnings:
+    scope: "auto"

@@ -1,0 +1,61 @@
+# ==========================================
+# AI Context Exclusion — Cursor
+# ==========================================
+# File: .cursorignore
+# Format: Gitignore-style patterns
+# NOTE: Never exclude .worktrees/ here — subagent worktrees must stay readable by AI tools
+#       (.worktrees/ belongs strictly in .gitignore).
+
+# 1. Local / Developer-specific Configuration & Secrets
+local.properties
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+keystore.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/service-account*.json
+
+# 2. Build Outputs & Generated Files
+/build/
+/captures/
+/.externalNativeBuild/
+/.cxx/
+**/*.perfetto-trace
+**/*.hprof
+
+# 3. Gradle & Build Caches
+.gradle/
+
+# 4. IDE Configuration & Project Files
+.idea/
+*.iml
+
+# 5. OS-specific Files
+.DS_Store
+
+# ==========================================
+# 6. Project-Specific Additions (Opt-In Examples)
+# ==========================================
+# Additional Secrets / Credentials
+# **/secrets.*
+# **/credentials.*
+#
+# Android / Firebase (Opt-In: contains non-secret client config needed for Gradle builds)
+# **/google-services.json
+#
+# Private / Sensitive Data
+# **/private/
+# **/sensitive/
+# **/confidential/
+# **/production-data/
+#
+# Broad Source-Matching Patterns (Opt-In only — may match Kotlin files like TokenRepository.kt)
+# **/*api-key*
+# **/*token*
+# **/*password*
+# **/*private-key*

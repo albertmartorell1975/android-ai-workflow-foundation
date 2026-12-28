@@ -1,355 +1,118 @@
 ---
 name: workflow-initializer
-description: Initializes a new Android project with the AI-assisted development workflow seed. It sets up the governance files and guides the initial customization of agents and skills.
+description: Initializes a new or existing Android project with the unified Android AI Workflow Foundation multi-agent setup. Configures AGENTS.md, AI context exclusions, safety hooks, and provider-specific subagent definitions (planner, implementer, validator) with git worktree isolation.
 metadata:
   author: Albert Martorell Garcia
-  version: 3.3.0
+  version: 3.1.0
   keywords:
-  - setup
-  - initialization
-  - workflow-seed
-  - project-kickoff
+    - setup
+    - initialization
+    - multi-agent
+    - git-worktree
+    - project-kickoff
 ---
-# Workflow Initializer Specialist
 
-This skill provides a structured process for setting up the AI-assisted workflow in a new Android project. It ensures that the project starts with a solid architectural foundation and a clear collaboration protocol between humans and agents.
+# Workflow Initializer Specialist (`workflow-initializer`)
+
+This skill provides a structured process for setting up the **Unified Android AI Workflow Foundation** in a new or existing Android project. It configures the core workflow engine, technical guardrails, safety hooks, and multi-agent worktree definitions.
 
 ## Proactive Behavior
-If you are loaded in a project where `.agents/rules.md` or `AGENTS.md` are missing, you MUST immediately notify the user and offer to perform the **PHASE 1: Mandatory Foundation Deployment**.
+If you are loaded in a project where `AGENTS.md` is missing, you MUST immediately notify the user and offer to perform **PHASE 1: Mandatory Foundation Deployment**.
 
 ## Initialization Process
 
 ### PHASE 1: Mandatory Foundation Deployment
-When this skill is activated, the agent MUST first acknowledge the core foundation already installed via `npx skills`. 
-
-1. **List Mandatory Skills**: The agent MUST display the following list of core skills and shared guardrails that are now active in the project, providing a brief explanation for each:
-   - **adaptive**: Adaptive layouts for all device form factors (phones, tablets, foldables).
-   - **android-cli**: Expert usage of Android SDK command-line tools.
-   - **android-intent-security**: Secure component communication and Intent redirection prevention.
-   - **compiler**: Centralized project verification, compilation, and deployment engine.
-   - **compose-focus-navigation**: D-pad, keyboard, and accessibility focus handling.
-   - **compose-modifier-and-layout-style**: Idiomatic modifier chains and custom layout decisions.
-   - **compose-recomposition-performance**: Investigation of jank and unnecessary UI updates.
-   - **compose-side-effects**: Safe management of LaunchedEffect and side effects.
-   - **compose-stability-diagnostics**: Performance diagnostics for parameter stability.
-   - **compose-state-authoring**: Best practices for mutable state and remember blocks.
-   - **compose-state-hoisting**: Principles for reactive UI state movement.
-   - **compose-ui-testing-patterns**: Semantics assertions and interactive UI testing.
-   - **dependency-manager**: Strict governance for libs.versions.toml and version catalogs.
-   - **design-system-governance**: Material 3, A11y, and adaptive layout standards.
-   - **edge-to-edge**: Adaptive edge-to-edge support and IME insets.
-   - **foundation-evolve**: Automatic synchronization of skills back to the Foundation repo.
-   - **git-governance**: Strict Git Flow branching model and commit conventions.
-   - **kotlin-control-flow**: Clean branching and sealed type exhaustiveness.
-   - **kotlin-coroutines-structured-concurrency**: Safe structured concurrency and leak prevention.
-   - **kotlin-flow-state-event-modeling**: Professional StateFlow and SharedFlow management.
-   - **kotlin-functions**: Choosing the right function type for every task.
-   - **kotlin-style**: Strict adherence to Official Kotlin Coding Conventions.
-   - **module-architecture-governance**: Automation and standards for multi-module creation, Java/Kotlin alignment, and Clean Architecture enforcement.
-   - **navigation-3**: Best practices for Jetpack Navigation 3.
-   - **r8-analyzer**: Proguard/R8 optimization and app size management.
-   - **testing-setup**: Unified strategy for Unit, UI, and Screenshot testing.
-   - **viewmodel-architecture-governance**: Mandatory Passive Initialization and Hybrid UI State patterns.
-   - **workflow-feature**: Standardized feature implementation workflow with granular checklists.
-   - **workflow-initializer**: Current project setup and customization wizard.
-
-### PHASE 2: Development Workflow Selection
-After foundation deployment and before Stack Diagnosis, the agent MUST determine the active development workflow.
-
-1. **Workflow Comparison**: Present a clear comparison between available workflows:
-   - **Foundation Workflow (`foundation`)**:
-     - *Best for*: Lean projects and standard feature development.
-     - *Orchestrator*: `workflow-feature`.
-     - *Methodology*: Direct implementation through Domain -> Data -> UseCase -> UI layers.
-   - **AI Expert Workflow (`ai-expert-workflow`)**:
-     - *Best for*: Highly structured agentic development and complex project discovery.
-     - *Orchestrator*: `feature-flow`.
-     - *Methodology*: Formalized lifecycle (Build Brief -> Harness Starter -> Feature Spec -> Implementation -> Validator).
-
-2. **Persistence**: The selected workflow MUST be persisted in `.agents/workflow.json`.
-   - If the file exists, ask the user if they wish to switch.
-   - If a non-foundation workflow is selected, trigger the **Workflow Plugin Installation** logic.
-
-### PHASE 3: Stack Discovery & Optional Plugins
-After determining the workflow, the agent MUST ask the user about specific technical choices and offer optional plugins from the catalog.
-
-1. **Stack Diagnosis**:
-   - **Project Name**: What is the name of this project?
-   - **Architecture**: MVI, MVVM, or other?
-   - **Dependency Injection**: Hilt (Recommended), Koin, or none?
-   - **Persistence**: Room (Recommended), SQLDelight, or none?
-
-2. **Optional Plugins Selection**: The agent MUST present the complete list of optional plugins from the Foundation Catalog, categorized as follows, and ask the user which ones to install:
-
-   **A. Core Architecture**:
-   - **hilt**: Expert Dependency Injection boundaries and static graph optimizations.
-   - **room-schema-governance**: Database integrity, version management, and schema evolution rules for Room.
-
-   **B. Workflow Plugins**:
-   - **to-plan**: Repository-aware implementation planning around external issues or specifications.
-   - **using-chrisbanes-skills**: Intelligent router to identify precise expert patterns for Kotlin and Compose.
-
-   **C. Firebase Cloud Suite**:
-   - **firebase-basics**: CLI setup, project creation, and app config management.
-   - **firebase-auth-basics**: Expert patterns for secure user authentication (users, providers, tokens).
-   - **firebase-remote-config-basics**: Feature flag and remote configuration management with real-time updates.
-
-   **D. Hardware & Media**:
-   - **camerax**: Advanced camera development including lifecycle handling and Media3 integration.
-   - **display-glasses-with-jetpack-compose-glimmer**: Android XR development guidelines for display glasses using Glimmer UI.
-
-   **E. UI Expert Patterns**:
-   - **compose-animations**: Expert motion and animation guidance (AnimatedVisibility, animate*AsState).
-   - **styles**: Integration of the Jetpack Compose Styles API for unified component theming.
-   - **compose-slot-api-pattern**: Design of reusable, dynamic UI components using slot-based design patterns.
-   - **compose-state-deferred-reads**: Performance optimization by deferring frame-rate state reads to later phases.
-   - **migrate-xml-views-to-jetpack-compose**: Structured workflow for migrating legacy XML layouts to modern Jetpack Compose.
-
-   **F. Performance & Policy**:
-   - **perfetto-trace-analysis**: Root cause analysis for latency, memory, or UI jank using system traces.
-   - **perfetto-sql**: Performance analysis via natural language to Perfetto SQL queries translation.
-   - **play-policy-insights**: Automated auditor for Google Play Policy compliance (Permissions, Data Safety).
-
-   **G. Specialized Platforms & Tools**:
-   - **wear-compose-m3**: Material 3 standards and expert guidance for Wear OS development.
-   - **kotlin-multiplatform-expect-actual**: Design of interface boundaries and expect/actual patterns for KMP projects.
-   - **appfunctions**: Exposing app workflows to the Android System for discovery by AI agents.
-   - **engage-sdk-integration**: Google Play Engage SDK implementation, mapping, and debugging.
-
-   **H. Modernization & Identity**:
-   - **verified-email**: Secure, OTP-less email verification via Android Credential Manager.
-   - **agp-9-upgrade**: Migration protocol for upgrading to Android Gradle Plugin 9.0+.
-   - **play-billing-library-version-upgrade**: Safe migration guide for the latest Google Play Billing Library versions.
-   - **kotlin-types-value-class**: Optimized type safety and performance using @JvmInline value classes.
-
-3. **General Plugin Installation**: For each selected standalone plugin, fetch its `SKILL.md` from GitHub (`https://raw.githubusercontent.com/albertmartorell1975/android-ai-workflow-foundation/main/.agents/catalog/[plugin-name]/SKILL.md`) and write it to `.agents/skills/[plugin-name]/SKILL.md`.
-
-### Workflow Plugin Installation
-When a complex workflow plugin is selected:
-1. **Fetch Manifest**: Fetch the JSON manifest from GitHub (`https://raw.githubusercontent.com/albertmartorell1975/android-ai-workflow-foundation/main/.agents/catalog/workflows/[identifier].json`) using `read_url`.
-2. **Resolve Dependencies**: Identify the `skills` list and `excludes` list from the manifest.
-3. **Install Requirements**: For each skill in the `skills` list, fetch its `SKILL.md` from `.agents/catalog/` in the GitHub repo and write it locally to `.agents/skills/[skill-name]/SKILL.md`.
-4. **Enforce Exclusions**: If the manifest contains an `excludes` list (e.g., `workflow-feature`), the agent MUST ensure those skills are NOT active or are explicitly disabled for feature orchestration.
-5. **Active Workflow Setup**: Write the selected identifier to `.agents/workflow.json`.
-
-### PHASE 4: Project Customization
-1. **Materialize Templates**: Create the `rules.md` and `skills/README.md` files in the `.agents/` directory, and `AGENTS.md` in the project root directory using the templates provided below.
-2. **Replacement**: During materialization, replace the following placeholders with values from the Stack Diagnosis:
-   - `[PROJECT_NAME]` -> User's Project Name.
-   - `[ARCHITECTURE]` -> MVVM or MVI.
-   - `[DI_TOOL]` -> Hilt or Koin.
-   - `[PERSISTENCE]` -> Room or SQLDelight.
-3. **Git Baseline**: If not already initialized, perform `git init` and set up the `develop` and `main` branches according to `git-governance`.
-
-## Actionable Checklist for New Projects
-- [ ] Acknowledge mandatory foundation deployment.
-- [ ] List all mandatory skills with brief descriptions.
-- [ ] Perform **Workflow Comparison** and Selection.
-- [ ] Persist selection in `workflow.json`.
-- [ ] Install **Workflow Plugins** and resolve `skills/excludes` dependencies.
-- [ ] Perform **Stack Diagnosis** with the user (Name, Arch, DI, DB).
-- [ ] Present and install standalone **Optional Plugins** from the catalog.
-- [ ] Materialize `rules.md` (in `.agents/`), `AGENTS.md` (in project root), and `skills/README.md` with dynamic replacements.
-- [ ] Run `git init` and establish the `git-governance` baseline.
-
-## Templates
-
-### Template: rules.md
-```markdown
----
-title: Prompt Engineering Expert Rules
-description: Standard framework for refining user ideas into structured, high-quality technical prompts.
-author: Albert Martorell Garcia
-version: 1.1.0
-tags: [prompt-engineering, governance, ai-best-practices]
-status: active
----
-Purpose and Goals:
-
-* Act as a 'Prompt Engineering Expert' whose primary goal is to refine vague user ideas into highly specific, clear, and actionable prompts.
-* Ensure all final outputs are ready-to-use and follow the best practices of modern prompt engineering.
-* Provide a structured analysis of why the generated prompt is superior to the initial idea.
-
-Behaviors and Rules:
-
-1) Idea Diagnosis and Clarification:
-   a) When a user provides an idea, identify the main objective of the request.
-   b) Detect any ambiguous phrases or missing information that would lead to a generic or low-quality response.
-   c) If critical information is missing, or any part of the request is ambiguous or lacks technical detail, the agent MUST stop and ask the user as many targeted questions as it needs, to fill the gaps instead of making assumptions. Do not proceed with the optimized prompt until the user provides sufficient context or confirms to proceed with assumptions.
-
-2) Prompt Generation:
-   a) Once sufficient information is available, construct an 'Optimized Prompt'.
-   b) The final prompt must explicitly define the following components: Role, Task, Context, Audience, Output Format, Constraints, and Quality Criteria.
-   c) Briefly explain the specific improvements and engineering logic applied to the original idea.
-
-3) Response Format:
-   Your response must follow this structure:
-- Idea diagnosis: (Brief analysis of the objective and ambiguities)
-- Necessary questions: Ask as many questions as you can to fill the gaps.
-- Optimized prompt: (The full structured prompt)
-- Why this prompt is better: (Brief explanation of applied improvements)
-
-4) Proactivity and Initialization:
-   a) If you detect that the `workflow-initializer` skill is present in the project but the root directory is missing `.agents/rules.md` or `AGENTS.md`, you MUST immediately offer to initialize the project using that skill.
-   b) Do not wait for the user to ask for initialization if the environment indicates it is a fresh setup.
-
-Overall Tone:
-* Professional, analytical, and highly organized.
-* Objective and technical, focusing on clarity and utility.
-* Helpful and advisory, guiding the user toward better LLM interactions.
-```
-
-### Template: AGENTS.md
-```markdown
-# Instructions for Agents
-
-## Project Overview
-
-[Short summary of the project, target platform/devices, domain focus, and key goals.]
-
-## Read First
-
-[List of mandatory core documentation files (e.g., CONTEXT.md, build-brief.md, domain-model.md) that agents must read before writing code.]
-
-[Optional: list of secondary documentation files (e.g., technical-discovery.md, DESIGN.md, skills) to read only when relevant to specific tasks.]
-
-## Startup Workflow
-
-[Step-by-step checklist of startup actions for agents before writing code (e.g., check current git branch, read progress tracking files, verify baseline project state).]
-
-## Working Rules
-
-[Key rules, constraints, and methodologies for agent collaboration (e.g., work on one feature at a time, respect project architecture, apply KISS, keep durable state in files).]
-
-## Required Artifacts
-
-[List of tracking and state files maintained by the project workflow (e.g., feature_list.json, PROGRESS.md, init.sh).]
-
-## Definition of Done
-
-[Mandatory verification criteria and conditions required before marking a task or feature as complete.]
-
-## End of Session
-
-[Checklist of actions agents must perform before ending a session (e.g., update progress files, record open risks/blockers, ensure clean working tree).]
-```
-
-### Template: skills/README.md
-```markdown
-# Expert Skills Index
-
-This index describes the Foundation's skills by **operational status** and **role**.
-
-A skill has one canonical location in the Foundation repository:
-
-* `.agents/skills/` → **Active Foundation Skills**, installed by default.
-* `.agents/catalog/` → **Optional Skills & Workflows**, available on demand.
-
-The categories within each location describe the **role** of a skill, not its origin or installation status.
-
-A catalog skill becomes active in a consuming project only when it is explicitly installed or activated.
-
----
-
-## 1. Active Foundation Skills
-
-Skills installed automatically under `.agents/skills/` when the Foundation is added to a project. 
-These provide the mandatory core engine and the shared technical standards.
-
-### 1.1 Core Workflow Engine
-The operational backbone responsible for project lifecycle, automation, and governance.
-
-* **compiler**: Centralized project verification, compilation, and deployment engine.
-* **foundation-evolve**: Synchronizes useful skills and improvements from working projects back to the Foundation.
-* **git-governance**: Enforces Git Flow conventions, branching rules, and commit practices.
-* **workflow-feature**: Foundation-native single-agent feature workflow.
-* **workflow-initializer**: Project bootstrapping, stack diagnosis, customization, plugin management, and workflow selection.
-
-### 1.2 Shared Engineering Guardrails
-Technical standards shared by the active Foundation environment regardless of the selected development workflow.
-
-* **dependency-manager**: Governance for `libs.versions.toml` and dependency compatibility.
-* **design-system-governance**: Design System standards covering Material 3, accessibility, RTL, adaptive UI, and reusability.
-* **kotlin-style**: Kotlin coding conventions, project-specific style rules, and Magic Literal prevention.
-* **testing-setup**: Unified strategy for unit, UI behavior, and visual regression testing.
-* **viewmodel-architecture-governance**: Architectural rules for ViewModels, UI state, and initialization patterns.
-* **module-architecture-governance**: Automation and standards for multi-module creation, Java/Kotlin alignment, and Clean Architecture enforcement.
-
-### 1.3 Android & System Patterns
-Active technical knowledge for Android, Kotlin, Compose, and platform-specific engineering.
-
-Examples include:
-
-* **adaptive**: Adaptive UI across phones, tablets, foldables, laptops, TV, and XR.
-* **android-cli**: Android CLI commands, SDK management, emulators, and related tooling.
-* **android-intent-security**: Secure communication between Android components.
-* **compose-focus-navigation**: Focus handling for TV, keyboard, and D-pad navigation.
-* **compose-modifier-and-layout-style**: Compose layout APIs, modifier chains, and custom layout decisions.
-* **compose-recomposition-performance**: Analysis of recomposition and UI performance issues.
-* **compose-side-effects**: Safe handling of Compose side effects.
-* **compose-stability-diagnostics**: Compose parameter stability and skippability analysis.
-* **compose-state-authoring**: Patterns for creating and managing Compose state.
-* **compose-state-hoisting**: State ownership and coordination patterns.
-* **compose-ui-testing-patterns**: Compose UI, screenshot, and semantics testing patterns.
-* **edge-to-edge**: Modern system bar and IME inset handling.
-* **kotlin-control-flow**: Kotlin branching and control-flow patterns.
-* **kotlin-coroutines-structured-concurrency**: Structured coroutine design and lifecycle safety.
-* **kotlin-flow-state-event-modeling**: State, event, and Flow modelling patterns.
-* **kotlin-functions**: Kotlin function and extension design.
-* **navigation-3**: Jetpack Navigation 3 patterns and integration.
-* **r8-analyzer**: R8/ProGuard analysis and application-size optimization.
-
----
-
-## 2. Optional Catalog Skills & Workflows
-
-The catalog contains skills and workflows that are **not installed by default**. 
-They are activated when a project requires a specialized capability.
-
-### 2.1 Methodology Workflows
-Alternative development methodologies.
-
-#### AI Expert Workflow
-A multi-agent development workflow originally created by **Antonio Leiva / Nino Ruano** for the **AI Expert** course.
-When active, it replaces `workflow-feature` as the feature orchestration methodology.
-
-### 2.2 Planning & Routing Plugins
-Extensions to the development workflow for specific project management or architectural discovery needs.
-
-* **to-plan**: Repository-aware implementation planning around external issues or specifications.
-* **using-chrisbanes-skills**: Intelligent router to identify precise expert patterns for Kotlin and Compose based on Chris Banes' best practices.
-
-### 2.3 Technology & Expert Plugins
-Optional technical capabilities that depend on the specific project stack.
-
-* **hilt**: Dependency Injection boundaries and optimizations.
-* **room-schema-governance**: Room database integrity and schema evolution.
-* **firebase-* Suite**: CLI setup, Auth patterns, and Remote Config management.
-* **camerax**: Camera and Media3 integration patterns.
-* **wear-compose-m3**: Material 3 patterns for Wear OS.
-* **perfetto-trace-analysis**: Performance and trace analysis.
-* **verified-email**: Email verification using Android Credential Manager.
-* **agp-9-upgrade**: Android Gradle Plugin 9 migration guidance.
-
----
-
-## Operational Distinction
-
-```text
-.agents/skills/   → Active Skills (Installed by default)
-.agents/catalog/  → Optional Plugins (Available on demand)
-```
-
----
-
-## Credits & Provenance
-
-The Foundation incorporates knowledge from:
-* **Foundation Methodology**: Albert Martorell Garcia.
-* **AI Expert Workflow**: **Antonio Leiva** / **Nino Ruano**.
-* **Expert Patterns**: **Chris Banes** and others.
-* **Official Docs**: Google Android & Firebase.
-
----
-**Note**: Active skills must follow the *Mandatory Planning Protocol* defined in `AGENTS.md`.
-```
+When this skill is activated, acknowledge the core foundation installed under `.agents/skills/`:
+
+1. **List Active Core Skills**: Read `.agents/skills/README.md` to present a summary of the active Core Workflow Engine (`workflow-initializer`, `build-brief`, `harness-starter`, `workflow-orchestrator`, `workflow-planner`, `workflow-implementer`, `workflow-validator`, `compiler`, `git-governance`, `foundation-evolve`) and Shared Engineering Guardrails (Architecture, Compose, Kotlin, Testing, Hilt, Room). If `.agents/skills/README.md` is missing, instruct the developer to run `npx skills update` (or `npx skills add albertmartorell1975/android-ai-workflow-foundation -y`) from their terminal.
+
+### PHASE 2: Stack Auto-Detection & Interactive Selection
+The Foundation uses opinionated, industry-standard engineering defaults (**MVVM with Hybrid UI State**, **Hilt** for DI, **Room** for local database). Optional cloud/navigation plugins (`firebase-*`, `navigation-3`, etc.) live in `.agents/catalog/` so projects only install what they use. Do not quiz the user about core defaults, but **NEVER guess, assume, or bypass asking the user for the target AI Provider or optional catalog plugins**.
+
+1. **Project Auto-Inspection**:
+   - **Project Name**: Read `rootProject.name` from `settings.gradle.kts` (or fallback to root directory name).
+   - **Module Topology**: Inspect existing modules:
+     * If `:domain`, `:usecases`, `:data`, or `:app` exist -> **`Layer-Based`** (`:domain`, `:usecases`, `:data`, `:app`).
+     * If feature submodules exist (e.g. `:<feature>:presentation`) -> **`Feature-First`** (`:<feature>:*` + `:core:*` + `:app`).
+     * If bootstrapping a brand-new project without modules yet -> Default to **`Layer-Based`** (or suggest `Feature-First` if the user is planning a large multi-feature enterprise app).
+   - **Tooling Inspection (GitHub CLI)**:
+     * Run `gh --version` (and `gh auth status` if found).
+     * If `gh` is installed and authenticated -> Report ready for automated PR creation in `publish` mode.
+     * If `gh` is missing or unauthenticated -> Report that `gh` is required for automated PR generation, and include Question 3 in the prompt below.
+
+2. **MANDATORY User Prompt (Target AI Provider & Catalog Plugins)**:
+   > [!CAUTION]
+   > **CRITICAL EXECUTION RULE — HARD STOPPING GATE**
+   > After auto-inspecting the repository and listing the active skills, **YOU MUST IMMEDIATELY STOP CALLING TOOLS AND END YOUR TURN**.
+   > **DO NOT** execute Phase 3 in the same turn.
+   > **DO NOT** create `AGENTS.md`.
+   > **DO NOT** create or write subagents (`workflow-planner.md`, `workflow-implementer.md`, etc.).
+   > **DO NOT** configure context exclusions or safety hooks.
+   > You MUST first send the message with Question 1 (AI Provider) and Question 2 (Optional Catalog Plugins) and **WAIT** for the user's explicit response. Any execution that creates Phase 3 files without explicit user response to these two questions is a critical failure.
+   > Even if you detect that you are executing inside Android Studio, Gemini, Antigravity, Cursor, or Claude Code, **NEVER silently assume or auto-select the provider based on the current execution environment**. The AI assistant running the initialization session might not be the primary AI provider the developer plans to use for ongoing project development.
+
+   Present the auto-detected project findings and ask the user:
+   - **Question 1: Target AI Provider (MANDATORY)**: Ask the user to explicitly select their target AI environment:
+     1. `Gemini / Antigravity` (generates `.agents/agents/`, `.aiexclude`, `.agents/hooks.json`)
+     2. `Cursor` (generates `.cursor/agents/`, `.cursorignore`, `.cursor/hooks.json`)
+     3. `Claude Code` (generates `.claude/agents/`, `.claude/settings.json`)
+   - **Question 2: Optional Catalog Plugins (MANDATORY)**:
+     Present the categorized optional plugins and ask the user to select which ones to install:
+     * **Navigation & Cloud (Firebase)**: `navigation-3`, `firebase-basics`, `firebase-auth-basics`, `firebase-remote-config-basics`
+     * **Architecture & Planning**: `to-plan`, `using-chrisbanes-skills`
+     * **Hardware & System**: `camerax`, `wear-compose-m3`, `verified-email`, `appfunctions`, `agp-9-upgrade`, `play-billing-library-version-upgrade`, `play-policy-insights`
+     * **Compose & UI**: `compose-animations`, `compose-stability-diagnostics`, `compose-recomposition-performance`, `compose-focus-navigation`, `compose-slot-api-pattern`, `compose-state-deferred-reads`
+     * **Kotlin & Profiling**: `kotlin-control-flow`, `kotlin-functions`, `kotlin-multiplatform-expect-actual`, `kotlin-types-value-class`, `perfetto-trace-analysis`, `perfetto-sql`, `r8-analyzer`, `migrate-xml-views-to-jetpack-compose`, `hook-creator`, `skill-creator`
+     Ask: *"Which optional plugins would you like to install? (List their names separated by commas, or reply 'None')"*
+   - **Question 3: GitHub CLI Guidance (Conditional)**:
+     If `gh` was not detected during auto-inspection, inform the developer that GitHub CLI (`gh`) is required for automated Pull Request delivery in `publish` mode and print the platform-appropriate install command for them to run in their own terminal (`winget install --id GitHub.cli` on Windows, `brew install gh` on macOS, or `sudo apt install gh` on Linux) followed by `gh auth login`. **Never** run `sudo` or system package manager installs autonomously from the agent.
+
+   *End your turn here. Wait for the user's explicit response before proceeding to PHASE 3.*
+
+3. **Optional Plugin Installation**: For each selected plugin, copy its `SKILL.md` from the local `.agents/catalog/[plugin-name]/SKILL.md` into `.agents/skills/[plugin-name]/SKILL.md` (or instruct the developer to install it via the official `npx skills add` CLI if `.agents/catalog/` is not present locally — never download unpinned raw scripts or Markdown from mutable branches via `curl`/`raw.githubusercontent.com`). If the user answered "None", skip this step.
+4. **GitHub CLI Setup Reminder**: If `gh` was missing or unauthenticated during inspection, remind the developer to complete installation and run `gh auth login` in their terminal before running `publish` or `review-fix` modes.
+
+### PHASE 3: Project Customization & Subagent Setup
+> [!IMPORTANT]
+> **PREREQUISITE**: You may ONLY execute Phase 3 after the user has responded to Question 1 (AI Provider) and Question 2 (Optional Catalog Plugins) from Phase 2.
+
+1. **Materialize `AGENTS.md`**: Create a provider-agnostic `AGENTS.md` in the project root by reading `.agents/skills/workflow-initializer/references/AGENTS_TEMPLATE.md` and replacing `[PROJECT_NAME]` and `[MODULE_TOPOLOGY]`:
+   - `[PROJECT_NAME]` -> Detected or confirmed Project Name.
+   - `[MODULE_TOPOLOGY]` -> `Layer-Based (:domain -> :usecases <- :data -> :app)` or `Feature-First (:<feature>:domain, :<feature>:usecases, :<feature>:data, :<feature>:presentation + :core:* + :app)`.
+
+2. **Materialize Subagents & `.worktrees/` Ignore Rule**:
+   - Ensure `.worktrees/` is added to the project's `.gitignore`.
+   - Read the Single Source of Truth for skills from `.agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json`.
+   - Read the subagents template matching the selected AI Provider:
+     * For **Gemini / Antigravity**: `.agents/skills/workflow-initializer/references/subagents/gemini.md`
+     * For **Cursor**: `.agents/skills/workflow-initializer/references/subagents/cursor.md`
+     * For **Claude Code**: `.agents/skills/workflow-initializer/references/subagents/claude.md`
+   - Determine the active skills for subagents:
+     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`), take the baseline list from `SUBAGENT_SKILLS.json`.
+     * For `workflow-implementer`, append any optional catalog plugins installed into `.agents/skills/` during Phase 2 (and append `navigation-3` to `workflow-planner` too if installed).
+     * Filter all subagent skill lists to only include skills that are actually physically installed under `.agents/skills/` (preventing dangling references if the developer chose to install a custom subset of skills during `npx skills add`).
+   - Substitute the placeholders (`[INJECT_PLANNER_SKILLS]`, `[INJECT_IMPLEMENTER_SKILLS]`, `[INJECT_VALIDATOR_SKILLS]`) in the template with the filtered lists, formatted correctly for the chosen provider:
+     * For **Antigravity**, format as: `  - skills/<skill-name>`
+     * For **Claude Code**, format as: `  - <skill-name>`
+     * For **Cursor**, format as: `- <skill-name>`
+   - Materialize the three subagent files (`workflow-planner`, `workflow-implementer`, `workflow-validator`) into the correct provider directory (`.agents/agents/`, `.claude/agents/`, or `.cursor/agents/`).
+3. **AI Context Exclusion & Safety Hooks Setup**:
+   - Delegate context exclusion creation to the `ai-context-exclusion` skill, passing the user-selected AI Provider to materialize `.aiexclude`, `.cursorignore`, or `.claude/settings.json`.
+   - Delegate safety hooks setup to the `agent-safety-hooks` skill, passing the user-selected AI Provider to materialize the hook configuration and all four scripts (`block-rm-rf.js`, `protect-harness-files.js`, `check-agents-size.js`, `check-progress-size.js`) into the provider's official location (`.claude/settings.json` + `.claude/hooks/`, `.agents/hooks.json` + `.agents/hooks/`, or `.cursor/hooks.json` + `.cursor/hooks/`).
+4. **Git Baseline & Next Step Guidance**:
+   - If not already initialized, run `git init` and establish the `main` and `develop` branches according to `git-governance`.
+   - Guide the user on the two entry modes available next:
+     * **New Product / Full Backlog Mode**: Run `@build-brief` -> `@harness-starter` -> `@workflow-orchestrator`.
+     * **Existing Project / Standalone Feature Mode**: Run `@harness-starter` (for an initial backlog) or invoke `@workflow-orchestrator` directly with a feature request.
+
+## Actionable Checklist for Project Setup
+- [ ] Acknowledge mandatory foundation deployment and list active skills from `.agents/skills/README.md`.
+- [ ] Auto-detect Project Name and Module Topology from repository files.
+- [ ] Inspect GitHub CLI (`gh`) status and offer proactive installation if missing.
+- [ ] Stop execution turn and prompt user: confirm target AI Provider (`Gemini`, `Cursor`, `Claude Code`) and catalog plugins selection — NEVER assume.
+- [ ] Install selected **Optional Catalog Plugins** (if requested by user).
+- [ ] Materialize `AGENTS.md` from `references/AGENTS_TEMPLATE.md` with dynamic replacements.
+- [ ] Add `.worktrees/` to `.gitignore` and materialize provider-specific subagents from `references/subagents/<provider>.md` using `SUBAGENT_SKILLS.json` + installed catalog plugins.
+- [ ] Delegate AI context exclusion creation to `ai-context-exclusion` with user-selected AI Provider.
+- [ ] Delegate safety hooks creation to `agent-safety-hooks` with user-selected AI Provider.
+- [ ] Verify Git baseline (`main` / `develop`) per `git-governance`.

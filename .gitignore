@@ -22,3 +22,4 @@ yarn-debug.log*
 
 # AI Agent Specifics
 .artifacts/
+.worktrees/

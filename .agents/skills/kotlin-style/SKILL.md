@@ -50,13 +50,25 @@ Always follow the **canonical order** of Kotlin modifiers to avoid lint warnings
 *   Trailing Commas: Always use trailing commas in multi-line parameter lists to reduce diff noise.
 
 ## 6. Documentation
-*   KDoc for public APIs and complex logic.
-*   Keep comments in English.
+*   **Concise English KDoc**: Author concise (1–3 sentence) plain-English KDoc (`/** ... */`) inline during implementation strictly for `public` APIs (domain contracts, UseCases, ViewModels, root reusable composables) and non-trivial `internal` helpers carrying meaningful invariants. Keep KDoc in plain text by default (use `[Symbol]` references only when imported in the same file).
+*   **Zero-KDoc Zones**: Never add KDoc to `private` declarations, `*Primitives`/constant bags, plain DTOs, Room `@Entity`/`@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` functions, `*Test.kt` files, 1:1 delegating wrappers, or obvious `@param` tags (`modifier`, `text`, `color`, `onClick`, `content`, etc.).
+*   **Inline Comments**: Keep inline comments minimal and strictly in English, explaining only non-obvious operational logic.
 
 ## 7. Error Handling & Logic Flow
 *   **No Control Flow via Exceptions**: NEVER use `try-catch` blocks to manage standard application logic or navigation. 
 *   **Proactive State Checking**: Always check conditions proactively (e.g., using `if`, `isEmpty()`, `hasRoute<T>()`, etc.) before performing an action that might fail. 
 *   **Exception Rationale**: Exceptions must be reserved for truly exceptional and unpredictable system failures (e.g., I/O errors, network loss), not for predictable UI or navigation states.
+
+## 8. Function Ownership & Extension Boundaries
+*   **Semantic Owner First**: Place functions on the smallest accurate semantic owner. Extension syntax changes call shape, never ownership.
+*   **No Extensions on Primitives or External Common Types**: Reject extensions on `String`, primitives, collections, and third-party types that encode domain construction or policy (e.g., ❌ `fun String.toUserId()`; ✅ `UserId.parse(rawString)` or `UserId(rawString)`).
+*   **Use Companion Factory or Named Constructor**: Construction, parsing, or type transformations belong in companion factory functions or constructors of the target domain model.
+
+## 9. Control Flow & Branch Exhaustiveness
+*   **Subject `when`**: When classifying a single variable, always use a subject `when (state)` instead of repeated checks (`if (state == ...)`).
+*   **Exhaustive Without Fake `else`**: For closed domains (sealed interfaces, sealed classes, enums), handle every case explicitly. Never add a blanket `else -> ...` solely to silence the compiler.
+*   **Flatten Preconditions Early**: Use `val item = nullableItem ?: return` or `require(...)` to exit early and keep the happy path unnested.
+*   **Guard Conditions**: Use guard conditions (`when (event) { is Event.Message if event.isUnread -> ... }`) when an extra branch-local predicate refines a primary type match.
 
 ---
 **Enforcement**: Every agent MUST verify their proposed code changes against this checklist as part of their "Definition of Done".
