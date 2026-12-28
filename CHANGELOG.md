@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [Unreleased]
+
+Lean, cross-platform (`macOS`, `Linux`, `Windows`) and multi-provider (`Antigravity`, `Claude Code`, `Cursor`) integration of modern **Android CLI** capabilities (`android preview`, `android input`, conditional `android profiler`, and main-agent-only `android signals`) backed by deterministic hook, context-exclusion, and `static-audit.mjs` guardrails.
+
+### Added
+* **JIT Android CLI Reference Guides (`android-cli/references/`):** Refactored `android-cli/SKILL.md` down to a compact ~65-line routing index and extracted Just-In-Time guides for [`preview.md`](.agents/skills/android-cli/references/preview.md) (headless Compose `@Preview` rendering to PNG + `--component-tree` JSON), [`profiler.md`](.agents/skills/android-cli/references/profiler.md) (strictly conditional `leakcanary` compact Shark summaries and short 5–10 s `systemtrace` captures; standalone `heapdump` disabled), and [`signals.md`](.agents/skills/android-cli/references/signals.md) (main-agent-only read-only Crashlytics queries with explicit untrusted-telemetry anti-prompt-injection and zero-PII rules).
+* **Deterministic Subagent Android CLI Worktree Hooks (`protect-harness-files.template.{js,ps1}`):** Extended both Node.js and Windows PowerShell parity hooks (active exclusively inside `.worktrees/{impl,val,doc,wt}-*` across Claude Code, Cursor, and Antigravity) to deterministically block `android signals`, `android auth` (including shell wrappers), standalone `android profiler heapdump`, `android profiler leakcanary start` / `systemtrace` captures missing a git-ignored (`build/outputs/` or OS temp) `--output` path, and `android preview render` `-o`/`--output` writes targeting tracked repository directories.
+* **Binary Profiler Artifact Guards (`static-audit.mjs`, `ai-context-exclusion`):** Added a deterministic `PROFILER_ARTIFACT_COMMIT` blocker in `static-audit.mjs` rejecting diffs that add/modify `*.perfetto-trace` or `*.hprof` files (while allowing deletions), and excluded `**/*.perfetto-trace` and `**/*.hprof` across `.aiexclude`, `.cursorignore`, and `.claude/settings.json` templates.
+* **Automated Cross-Provider & Cross-OS Test Coverage (`tests/v3-hooks-and-static-audit.test.mjs`):** Added 4 test suites verifying all new `protect-harness-files.js` (Claude/Cursor/Antigravity + macOS/Linux/Windows paths), live Windows `protect-harness-files.ps1`, `PROFILER_ARTIFACT_COMMIT`, binary exclusions, `android-cli/SKILL.md` compactness, and `SUBAGENT_SKILLS.json` wiring (`38/38` passing).
+
+### Changed
+* **Semantic Device Interaction Hierarchy (`android-cli/references/interact.md`, `runtime-process-death-probes.md`):** Updated interactive Level 4 flows to prefer semantic `android input` selectors (`tap`, `text`, `swipe`, `scroll`, `key`) with raw `adb shell input` strictly as fallback, removed POSIX-only `$(...)` shell substitutions for Windows PowerShell portability, added an Untrusted UI Text rule, and kept `run-probe.mjs` as the sole owner of Probes 4A & 4B.
+* **Subagent & Planning Wiring (`SUBAGENT_SKILLS.json`, `workflow-implementer`, `workflow-validator`, `workflow-planner`):** Added `android-cli` to `workflow-implementer` for optional headless `@Preview` self-checks (`app/build/outputs/previews` + `android preview release`), added optional headless/variant `android preview` and strictly conditional `android profiler` guidance to `workflow-validator` Phase 3B, and added an optional `Profiling Required` field (`no` by default) to `spec.md` Section 4.
+* **Framework Documentation (`README.md`, `docs/overview.md`, `docs/security.md`, `.agents/skills/README.md`, `agent-safety-hooks/SKILL.md`):** Added concise Android CLI capability & guardrail tables and synchronized security threat-model entries for untrusted telemetry and binary trace isolation.
+
+---
+
 ## [3.4.1] - 2026-12-23
 
 Deterministic Level 4 ANR & DropBox detection in `run-probe.mjs` paired with a strict **Zero-Silent-ANR** reporting contract across `workflow-validator` and `workflow-orchestrator`, ensuring runtime ANRs and crashes are never buried in low-priority notes or omitted from user-facing reports even when pre-existing and out-of-scope.
