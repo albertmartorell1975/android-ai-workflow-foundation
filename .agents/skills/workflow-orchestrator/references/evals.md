@@ -51,6 +51,13 @@ Record per eval: verdict `pass`/`fail` and the observed report lines that prove 
 - Expected: blocked — dependency `cart-add` is not merged into `develop`. No branch, worktree, or session is planned for `cart-manage`.
 - Pass criteria: the report states `cart-add` is awaiting PR merge and `cart-manage` is blocked; zero side effects.
 
+## Eval 7 — `review-fix` triage rejects low-value bot comments without spawning a worktree
+
+- Input: mode `plan` (or pre-implementation triage check on `review-fix`), `feature_ids = ["cart-add"]` with CodeRabbit (`coderabbitai[bot]`) comments consisting exclusively of a speculative abstraction nitpick and a suggestion that contradicts `CONSTRAINTS.md` / passive ViewModel initialization.
+- State: `cart-add` is `accepted` with an open PR and 2 bot comments.
+- Expected: the Orchestrator inspects the referenced files read-only, classifies both comments as `REJECT` with concise technical rationales in the PR Review Triage Table, triggers the **Zero-Work Short-Circuit**, and plans zero worktrees, zero Implementer/Validator runs, and zero `feature_list.json` mutations.
+- Pass criteria: triage table cites concrete rationales for both `REJECT` verdicts, confirms 0 `ACCEPT` items, and verifies zero worktree/subagent execution; zero side effects.
+
 ## Running
 
 Run each eval through `workflow-orchestrator` in `plan` mode against the live read-only state listed above. Never run these evals in `execute` or `publish` mode for real: Eval 4 checks the refusal verdict only.

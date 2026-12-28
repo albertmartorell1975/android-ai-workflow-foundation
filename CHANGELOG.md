@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [Unreleased]
+
+Added a mandatory **Pre-Implementation PR Review Triage Gate** to `workflow-orchestrator` (`v3.4.3`) so automated reviewer comments (such as CodeRabbit) and PR feedback are critically evaluated on value, trade-offs, and Foundation guardrails before spawning a worktree or `workflow-implementer`.
+
+### Added
+* **Mandatory PR Review Triage Gate (`workflow-orchestrator` v3.4.3, `pr-review-loop.md`, `worktree-lifecycle.md`, `operational-modes.md`, `evals.md`):** Requires `workflow-orchestrator` to inspect referenced source files, `spec.md`, `CONSTRAINTS.md`, and Foundation skills read-only before running `review-fix` implementation, classifying every comment as `ACCEPT`, `TRADE-OFF / DISCUSS`, or `REJECT` with a 1-line technical rationale, surfacing a Triage Table for developer confirmation, and applying a **Zero-Work Short-Circuit** (skipping worktree/Implementer/Validator entirely) when 0 items qualify as `ACCEPT`.
+* **Deterministic Prompt-Injection Quarantine & Brief Auditor (`workflow-orchestrator/scripts/fetch-pr-review.mjs`):** Added `detectSuspiciousInjection()` + `--quarantine-suspicious` (deterministically suppressing comment bodies matching prompt-override, protected-path-tampering, secret-exfiltration, hidden-HTML-injection, or autonomous-merge directives before they reach LLM context) and `auditPrReviewBrief()` + `--audit-brief <pr-review.md>` (fail-closed pre-Implementer gate rejecting leaked `<untrusted_pr_comment>` tags, injection payloads, missing/empty `ACCEPT` sections, or raw copied blockquotes/code blocks inside `Rejected / Deferred Items`).
+* **Contract & Runtime Test Coverage (`tests/pr-review-triage.test.mjs`):** Verifies both the Triage Gate skill contracts and live deterministic execution of `detectSuspiciousInjection`, `--quarantine-suspicious`, and `--audit-brief` across pass/fail cases.
+
+### Changed
+* **Strict Approved-Only PR Fix Scope (`workflow-implementer`):** Instructed `workflow-implementer` in `review-fix` rounds to implement exclusively items listed under `### Approved Action Items (ACCEPT)` in `pr-review.md` and ignore `### Rejected / Deferred Items (DO NOT IMPLEMENT)`.
+
+---
+
 ## [3.4.2] - 2026-12-28
 
 Enforced strict **Human Checkpoint Parity** across `review-fix` rounds so post-PR code-review loops follow the exact same `require_review_after` pause contract (`"implementer"` / `"validator"`) as the initial engineering loop.
