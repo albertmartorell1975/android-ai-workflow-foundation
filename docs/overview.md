@@ -189,14 +189,7 @@ The Foundation enforces a **pragmatic, high-value testing strategy** (`@testing-
 | **Mandatory Scoped Mutation Testing** (Pure JVM modules) | **PITest** (declarative convention plugin, `-PpitestTargetClasses`, driven by `PITEST_REQUIRED` / `PITEST_TARGETS`) | PITest on `:app`/Android modules, arbitrary `%` score gates | Strengthens weak assertions in `:domain`, `:usecases`, and `:data` whenever pure-JVM production code changes (unless `pitest.enabled=false`); prefers sharper existing tests over test bloat. |
 | **Real Flows, E2E & Process Death** | **`@android-cli`** (`layout`, `input`, `run`) + **`run-probe.mjs`** Probes 4A & 4B + conditional **`android profiler`** (`leakcanary` / short `systemtrace`) | Espresso, `createAndroidComposeRule`, Maestro in repo, standalone `heapdump` | Semantic Acceptance Scenarios plus Activity recreation (`always_finish_activities`) and LMK process-death (`am kill` with `PID_AFTER != PID_BEFORE`) verified on active devices; conditional profiling only when `spec.md` declares `Profiling Required: yes`. Skips cleanly on Fast Path or `SKIPPED (headless)` when no emulator is present. |
 
-### Android CLI Harness Role Matrix (`@android-cli`)
-
-| Android CLI Tool | Harness Contribution | Allowed Role(s) | Hard Boundary |
-| :--- | :--- | :--- | :--- |
-| **`android preview`** | Fast headless `@Preview` PNG + `--component-tree` JSON visual verification without booting an emulator. | Implementer (optional self-check), Validator (Phase 3B headless/variants) | Output restricted to git-ignored `build/outputs/` or OS temp; call `android preview release`. |
-| **`android input`** | Semantic UI selectors (`tap`, `text`, `swipe`, `scroll`, `key`) replacing brittle coordinate `adb` taps in Level 4 flows. | Validator (Level 4) | `adb` fallback only when unavailable/ambiguous; Probes 4A/4B stay strictly in `run-probe.mjs`. |
-| **`android profiler`** | On-demand LeakCanary summary (`leakcanary stop`) and short 5–10 s Perfetto traces (`systemtrace`) for perf/ANR/leak slices. | Validator (Phase 3B, only when `spec.md` declares `Profiling Required: yes`) | Standalone `heapdump` blocked; git-ignored `--output` required; mandatory session stop & artifact deletion. |
-| **`android signals` + `auth`** | Read-only Crashlytics crashes/ANRs/facets lookup from terminal (zero persistent MCP overhead). | Main agent only (root workspace) | Blocked in `.worktrees/{impl,val,doc,wt}-*`; untrusted telemetry data rule (anti-prompt-injection, zero PII). |
+> For the complete Android CLI capability, role, and deterministic guardrail matrix (`emulator`/`run`, `layout`/`screen`, `docs`/`sdk`, `input`, `preview`, conditional `profiler`, and main-agent-only `signals`), see **[Android CLI in the Harness](android-cli.md)**.
 
 ### Core Testing Invariants
 1. **Pure JVM Presentation Testing**: Presentation tests are strictly limited to ViewModels and complex UI mappers. No functional Robolectric tests of screens or navigation are permitted (only `:design-system` isolated widgets allow `composeTestRule` and Roborazzi).

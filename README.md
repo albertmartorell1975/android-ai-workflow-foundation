@@ -132,20 +132,8 @@ The Foundation ships **32 active skills** under `.agents/skills/` and **29 optio
   * **Opt-in scoped mutation testing (PITest):** Pure Kotlin/JVM modules (`:domain`, `:usecases`, `:data`) support opt-in targeted PITest runs on touched production classes to expose weak assertions without rigid numeric score thresholds.
   * **Zero bloat:** No Robolectric screen tests, no mocking frameworks (`MockK`/`Mockito`) over domain interfaces, and no trivial tests—every test is audited for falsifiability and non-trivial value.
   * **Black-box UI journeys & deterministic Process Death probes:** End-to-end Acceptance Scenarios (preferring semantic `android input` selectors over raw `adb` coordinates, with visual screenshots scoped strictly to feature-owned UI) plus single-command Activity recreation (`always_finish_activities 1 -> 0`) and LMK process-death (`am kill` + Recents restore with `PID_AFTER != PID_BEFORE`) probes via `run-probe.mjs` on an active or auto-started compatible emulator (`ensure-emulator.mjs`, ignoring physical USB devices, and skipped cleanly on Fast Path or when no compatible AVD exists).
+  * **Android CLI tooling (`@android-cli`):** Covers emulators, `layout`/`screen`, semantic `android input`, headless Compose `android preview`, conditional `android profiler` (`leakcanary` / short `systemtrace`), and main-agent-only read-only `android signals` under deterministic worktree guardrails — see **[Android CLI in the Harness](docs/android-cli.md)** for the full capability & role matrix.
 * **Optional Catalog Plugins (on demand):** Navigation 3, Firebase (`firebase-basics`, `firebase-auth-basics`, `firebase-remote-config-basics`), CameraX, Wear Compose M3, AppFunctions, R8 Analyzer, Perfetto Trace/SQL, Compose stability/recomposition diagnostics, Play Billing/Policy tools, and custom skill/hook authoring.
-
-### Android CLI Capabilities in the Harness (`@android-cli`)
-
-The active [`android-cli`](.agents/skills/android-cli/SKILL.md) skill routes modern cross-platform (`macOS`, `Linux`, `Windows`) Android CLI tools across roles with deterministic hook and audit guardrails:
-
-| Android CLI Tool | What It Brings to the Harness | Allowed Role(s) | Deterministic Guardrail |
-| :--- | :--- | :--- | :--- |
-| **`android preview`** (`list`, `render`, `release`) | Headless Jetpack Compose `@Preview` rendering to PNG + `--component-tree` JSON **without an emulator**, catching clipping/contrast issues early and covering headless or hard-to-force UI variants (Dark, RTL, Font `2.0x`). | `workflow-implementer` (optional UI self-check) & `workflow-validator` (Phase 3B) | `protect-harness-files.js`/`.ps1` blocks explicit `-o`/`--output` outside git-ignored `build/outputs/` or OS temp; requires `android preview release` and graceful fallback. |
-| **`android input`** (`tap`, `text`, `swipe`, `scroll`, `key`) | Semantic UI interaction selectors replacing brittle pixel-coordinate `adb shell input` calls in Level 4 Acceptance Scenarios (fewer turns, less flakiness). | `workflow-validator` (Level 4) | Strict hierarchy: `android layout` → `android input` → `adb` fallback; `run-probe.mjs` remains sole owner of Probes 4A/4B. |
-| **`android profiler`** (`leakcanary`, `systemtrace`, `session`) | Conditional on-demand runtime diagnostics: compact Shark leak-group summaries (`leakcanary stop`) and short 5–10 s Perfetto CPU/main-thread traces (`systemtrace`) only when `spec.md` declares `Profiling Required: yes`. | `workflow-validator` (Phase 3B, **conditional only**) | `protect-harness-files.js`/`.ps1` blocks standalone `heapdump` and requires git-ignored/temp `--output`; `static-audit.mjs` blocks committing `*.perfetto-trace`/`*.hprof`; `ai-context-exclusion` hides both binaries. |
-| **`android signals`** + **`android auth`** | Read-only terminal access to Firebase Crashlytics crashes, ANRs, stack traces, and device/API facets without maintaining a persistent Firebase MCP server across IDEs. | **Main agent only** (root workspace) | `protect-harness-files.js`/`.ps1` deterministically blocks `signals`/`auth` inside `.worktrees/{impl,val,doc,wt}-*`; payloads treated strictly as untrusted data (anti-prompt-injection & zero PII). |
-
-> *Not adopted:* `android build` is intentionally omitted (`@compiler` / `./gradlew` remains the canonical build/Lint/test gate), and standalone `android profiler heapdump` stays disabled in favor of compact `leakcanary` reports.
 
 ---
 
@@ -182,6 +170,7 @@ your-android-project/
 
 * **[Release Notes & v2 → v3 Migration Guide](CHANGELOG.md)** — Versioned history of features, structural changes, and upgrade steps.
 * **[Architecture & Engine Overview](docs/overview.md)** — Modular layers, worktree pipeline internals, v3.0 engineering principles, and full testing matrix.
+* **[Android CLI in the Harness](docs/android-cli.md)** — Complete role & guardrail matrix for `emulator`/`run`, `layout`/`screen`, `docs`/`sdk`, `input`, `preview`, conditional `profiler`, and main-agent-only `signals`.
 * **[Security Architecture & Threat Model](docs/security.md)** — Unified map of agentic harness defenses, provider capability matrix, Android AppSec guardrails, and explicit boundaries.
 * **[Third-Party Skill Security Audits (`skills.sh`)](docs/security-audits.md)** — Transparent record of Socket, Gen Agent Trust Hub, and Snyk Agent Scan findings across all 23 custom Foundation skills, how each auditor works, exact hardening applied, and explicitly accepted operational warnings.
 * **[Canonical Skills Index](.agents/skills/README.md)** — Complete catalog of active Foundation skills and optional catalog plugins.
