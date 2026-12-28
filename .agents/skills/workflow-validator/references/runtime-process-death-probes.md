@@ -7,7 +7,7 @@ Execute this runbook whenever `spec.md` declares `UI Involved: yes` and a compat
 ## 1. Pre-Conditions, Visual Scope & Black-Box User Flows (`@android-cli`)
 
 1. Verify that the pre-installed application is launched on `<EMULATOR_SERIAL>`, or deploy the hydrated APK artifact located at `app/build/outputs/apk/` using `android run --device=<EMULATOR_SERIAL> --apks=<path>` *(using user-approved local emulator/ADB access when blocked by sandbox local socket restrictions)*.
-2. Execute the feature's `Given / When / Then` Acceptance Scenarios of `docs/features/<feature-id>/spec.md` as black-box `android-cli` journeys (`android layout --device=<EMULATOR_SERIAL> --diff`; see `android-cli` references `journeys.md` and `interact.md`) and verify the flow without crashes.
+2. Execute the feature's `Given / When / Then` Acceptance Scenarios of `docs/features/<feature-id>/spec.md` as black-box `android-cli` journeys: inspect UI via `android layout --device=<EMULATOR_SERIAL> --diff` and prefer semantic `android input --device=<EMULATOR_SERIAL>` actions (`tap`, `text`, `swipe`, `scroll`, `key`), falling back to raw `adb -s <EMULATOR_SERIAL> shell input` only when `android input` is unavailable or a selector is ambiguous (see `android-cli` `references/interact.md` and `references/journeys.md`). Verify the flow without crashes.
 3. **Strict Visual Audit Scope (Zero Noise, Zero Quality Loss)**:
    - **Feature-owned screens/states (created or modified by `<feature-id>`)**: Capture `android screen capture --device=<EMULATOR_SERIAL> -o app/build/outputs/<name>.png` on the feature's key visual states (e.g., `Success`, `Error`, Light/Dark when applicable) to inspect edge-to-edge system-bar contrast, clipping, and Stitch / `DESIGN.md` alignment.
    - **Untouched / `Non-Goals` screens** (e.g., legacy screens visited solely as backstack canaries under the *Shared Navigation Infrastructure Rule*): Perform **structural survival checks only** (route restored, zero crashes via `run-probe.mjs`); do **NOT** capture screenshots or perform aesthetic audits on untouched screens.
@@ -31,7 +31,7 @@ Lifecycle & Process Death runtime probes are **MANDATORY across EVERY stateful s
 ## 3. Canonical Execution — Deterministic Probe Runner (`run-probe.mjs`)
 
 For **every** screen/state in the Probe Checklist:
-1. Navigate to the target screen and set up its active UI state (e.g., form input, selected tab, detail route) via `adb -s <EMULATOR_SERIAL> shell input` / `android layout --device=<EMULATOR_SERIAL>`.
+1. Navigate to the target screen and set up its active UI state (e.g., form input, selected tab, detail route) via `android input --device=<EMULATOR_SERIAL>` (or `adb -s <EMULATOR_SERIAL> shell input` fallback) + `android layout --device=<EMULATOR_SERIAL>`.
 2. Run **both Probe 4A and Probe 4B in a single deterministic command** (strictly read-only on the repository, using user-approved local emulator/ADB access when running inside a restricted sandbox):
    ```bash
    node .agents/skills/workflow-validator/scripts/run-probe.mjs \
@@ -60,3 +60,10 @@ For **every** screen/state in the Probe Checklist:
 2. **Zero-Silent-ANR Policy**: Whenever **any** ANR, crash, or `data_app_anr` DropBox entry for the app is observed during Level 4 (via `run-probe.mjs` `ANRS` / `DROPBOX_PRE_EXISTING_ANRS` or manual `dumpsys dropbox`):
    - **In-scope or diff-triggered**: Classify as a blocking **`Critical` / `High`** finding in Section 2.1 (`REVISE`).
    - **Provably pre-existing & out-of-scope (`WIP=1`)**: Do **NOT** bury it inside Section 2.3 `Low` notes. Record it prominently in the dedicated **Section 2.4 (`⚠️ Runtime Anomalies — Pre-Existing / Out-of-Scope ANRs & Crashes`)** of `validation-report.md` with exact timestamp, PID, `Subject`, key main-thread stack frame (`file:line`), proof that zero frames belong to the feature diff, and a concrete follow-up action — so `workflow-orchestrator` surfaces it unmistakably to the human developer.
+
+---
+
+## 5. Optional Headless Previews & Conditional Profiling (`@android-cli`)
+
+- **Headless Compose Previews (`android preview`)**: When `UI Involved: yes` and no emulator is active (`SKIPPED (headless)`), or to inspect hard-to-force states/variants (Dark, RTL, Font `2.0x`, `Empty`/`Error`), render touched `@Preview`s strictly into `app/build/outputs/previews/` (`android preview render --component-tree -o app/build/outputs/previews`), inspect via `read_file`, and run `android preview release` (`android-cli/references/preview.md`). Never treat static previews as a substitute for Probes 4A/4B when an emulator is available.
+- **Conditional Profiling (`android profiler`)**: Run **ONLY** when `spec.md` Section 4 declares `Profiling Required: yes (leakcanary | systemtrace)` or the developer explicitly requests it — never on routine PRs. Prefer `android profiler leakcanary` (compact Shark summary on `stop`) or a short 5–10 s `systemtrace` into `app/build/outputs/profiler/`; never run standalone `heapdump`. Always stop the session and delete generated trace/leak folders before ending the turn (`android-cli/references/profiler.md`).

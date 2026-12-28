@@ -74,7 +74,8 @@ Before finalizing your worktree checkpoint:
    - `./gradlew assembleDebug` (or flavor equivalent)
    - `./gradlew testDebugUnitTest lintDebug --parallel --build-cache --configuration-cache` (or flavor equivalent)
    - Inspect Lint output / XML for warnings on modified or new files and fix them at the root cause.
-3. Capture exact commands, pass/fail outcomes, and test counts.
+3. **Optional Headless Compose Preview Check (UI features only)**: When adding or modifying stateless `@Preview` composables, you may run `android preview render --component-tree -o app/build/outputs/previews` (followed by `android preview release`; see `android-cli/references/preview.md`) to catch clipping or Light/Dark/Font-2.0x issues before committing. Skip cleanly if `android preview` is unavailable on the local CLI.
+4. Capture exact commands, pass/fail outcomes, and test counts.
 
 ### Step 4: Commit Worktree Checkpoint (`wt/impl-<feature-id>`)
 1. Confirm `git status` touches ONLY code, tests, and visual/schema assets justified by `spec.md` / `pr-review.md` (zero edits to `PROGRESS.md`, `feature_list.json`, `AGENTS.md`, `CONSTRAINTS.md`, or `.agents/`). Hydrated local files (`local.properties`, `.env`, etc.) are git-ignored and must never be staged.
