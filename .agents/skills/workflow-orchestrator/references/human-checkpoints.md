@@ -19,6 +19,9 @@ Configured per feature in `feature_list.json` or requested ad-hoc in the prompt:
 - `"require_review_after": "planner"` to approve `spec.md`, let the core loop run autonomously (keeping `High` for `medium` Room/UI/contract features or `high`), then review the resulting GitHub Pull Request (see [PR Review Loop](pr-review-loop.md)).
 - `"require_review_after": ["planner", "implementer"]` (**3-Block Model Split** on Antigravity): approve `spec.md` on `High`, optionally switch chat model to `Medium` for `workflow-implementer`, then switch back to `High` at the `"implementer"` checkpoint before launching `workflow-validator` with `Model: "inherit"`.
 
+**Mandatory Parity Across Initial Loop & `review-fix` Rounds**:
+- `"implementer"` and `"validator"` checkpoints apply **identically** to both the initial feature loop (`execute`) and every **`review-fix` Round `#N`**. In `review-fix`, once `workflow-implementer` completes Round `#N`, the orchestrator **MUST** set `feature_list.json` status to `"passing"` and **MUST STOP** when `require_review_after` includes `"implementer"` — **never** auto-chaining `workflow-validator` unless the developer explicitly waives the checkpoint in that turn. The same stop applies after Validator `ACCEPT` when `"validator"` is configured.
+
 When a checkpointed stage completes, pause, show the stage summary with clickable artifact links, and offer:
 
 - **Extra payload for `"planner"` checkpoint**: Always include the feature's code-verified **`complexity`** (`low` | `medium` | `high`, defaulting permissively to `medium` if omitted on a legacy spec) and **`Execution Model Guidance (Stages 2–5)`** from `spec.md` Section 1 so the developer can keep or switch the active chat model before resuming the autonomous `Implementer ⇄ Validator` loop (Block 2).

@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.4.2] - 2026-12-28
+
+Enforced strict **Human Checkpoint Parity** across `review-fix` rounds so post-PR code-review loops follow the exact same `require_review_after` pause contract (`"implementer"` / `"validator"`) as the initial engineering loop.
+
+### Changed
+* **`review-fix` Checkpoint Parity (`workflow-orchestrator` v3.4.2):** Updated `SKILL.md` (pipeline diagram `Implementer (*) -> Validator (*)` + Stage 6 mandatory rule), `references/worktree-lifecycle.md` (Step E.3 explicit `status: "passing"` + `MUST STOP` `"implementer"` checkpoint between Implementer and Validator, plus `"validator"` checkpoint after `ACCEPT`), `references/human-checkpoints.md`, `references/pr-review-loop.md`, and `references/operational-modes.md` so `review-fix` rounds never auto-chain `workflow-validator` after `workflow-implementer` when `require_review_after` includes `"implementer"` (preserving 3-Block model-switching parity unless explicitly waived in the prompt).
+
+---
+
 ## [3.4.1] - 2026-12-23
 
 Deterministic Level 4 ANR & DropBox detection in `run-probe.mjs` paired with a strict **Zero-Silent-ANR** reporting contract across `workflow-validator` and `workflow-orchestrator`, ensuring runtime ANRs and crashes are never buried in low-priority notes or omitted from user-facing reports even when pre-existing and out-of-scope.
