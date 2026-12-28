@@ -482,6 +482,67 @@ function computePitestTargets(entries, readFile, repoDir) {
   }));
 }
 
+function isPureStaticPrintCall(lineText) {
+  // Match parenthesized print/logger call with a single static literal argument (no `$` interpolation, no `+`, no extra args)
+  const parenMatch = lineText.match(
+    /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info)|System\.(?:out|err)\.print(?:ln)?|Log\.(?:d|i|e|w|v|wtf))\s*\((.*)\)\s*;?\s*(?:\/\/.*)?$/i
+  );
+  if (parenMatch) {
+    const inner = parenMatch[1].trim();
+    // Allow optional static tag first argument for Android Log.*("TAG", "static msg")
+    const parts = inner.match(/^"(?:\\.|[^"\\$])*"(?:\s*,\s*"(?:\\.|[^"\\$])*")?$/) ||
+      inner.match(/^'(?:\\.|[^'\\])*'(?:\s*,\s*'(?:\\.|[^'\\])*')?$/);
+    return Boolean(parts);
+  }
+  // Match Groovy paren-less print/logger call with a single static string literal
+  const groovyMatch = lineText.match(
+    /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info))\s+(.+?)\s*;?\s*(?:\/\/.*)?$/i
+  );
+  if (groovyMatch) {
+    const arg = groovyMatch[1].trim();
+    return /^"(?:\\.|[^"\\$])*"$/.test(arg) || /^'(?:\\.|[^'\\])*'$/.test(arg);
+  }
+  return false;
+}
+
+function lineReferencesTaintedVar(lineText, varSet) {
+  if (!varSet || varSet.size === 0) return false;
+  for (const name of varSet) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`).test(lineText) ||
+      new RegExp(`\\$\\{?${escaped}\\}?`).test(lineText)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const SECRET_VALUE_SOURCE_RE =
+  /(?:BuildConfig\.(?!(?:DEBUG|BUILD_TYPE|FLAVOR|APPLICATION_ID|VERSION_CODE|VERSION_NAME)\b)|findProperty\s*\(|gradleProperty\s*\(|System\.(?:getenv|getProperty)\s*\(|providers\.(?:environmentVariable|systemProperty|gradleProperty)\s*\()/i;
+
+const GRADLE_SECRET_EXPR_RE =
+  /(?:local\.properties|keystore\.properties|gradle\.properties|\.env\b|findProperty\s*\(|gradleProperty\s*\(|System\.(?:getenv|getProperty)\s*\(|providers\.(?:environmentVariable|systemProperty|gradleProperty)\s*\(|(?:API_KEY|SECRET|TOKEN|PASSWORD)\b)/i;
+
+const TEST_SECRET_EXPR_RE =
+  /(?:BuildConfig\.(?!(?:DEBUG|BUILD_TYPE|FLAVOR|APPLICATION_ID|VERSION_CODE|VERSION_NAME)\b)|System\.(?:getenv|getProperty)\s*\(|local\.properties|keystore\.properties|gradle\.properties|\.env\b)/i;
+
+const SECRET_FILE_PATH_RE =
+  /(?:local\.properties|keystore\.properties|\.gradle[\\/]gradle\.properties|\.ssh[\\/]|\.aws[\\/]|\.android[\\/]adbkey|\.config[\\/](?:gh|gcloud)(?:[\\/]|$)|firebase-tools\.json|\.git-credentials|\.netrc|_netrc|service-account[^"'/\s]*\.json|[^"'/\s]+\.(?:jks|keystore|p12|pfx)|(?<![a-z0-9_.-])\.env(?:\.(?!(?:example|sample|template)\b)[a-z0-9_.-]+)?(?![a-z0-9_.-]))/i;
+
+const NON_GRADLE_HOST_CRED_RE =
+  /(?:\.ssh[\\/]|\.aws[\\/]|\.android[\\/]adbkey|\.config[\\/](?:gh|gcloud)(?:[\\/]|$)|firebase-tools\.json|\.git-credentials|\.netrc|_netrc)/i;
+
+const PRINT_CALL_PAREN_RE =
+  /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info)|System\.(?:out|err)\.print(?:ln)?|Log\.(?:d|i|e|w|v|wtf))\s*\(/i;
+
+const GROOVY_PRINT_NO_PAREN_RE =
+  /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info))\s+(?![=(])/i;
+
+const FILE_READ_CALL_RE =
+  /(?:\b(?:File|FileInputStream|FileReader|Paths\.get|Path\.of|file)\s*\(|\.(?:readText|readLines|readBytes)\s*\()/i;
+
 export function auditDiff({
   entries,
   readFile = () => null,
@@ -511,6 +572,15 @@ export function auditDiff({
     const isCode = isKotlin || isJava;
     const isMainSource = /(?:^|\/)src\/main\//.test(lower);
     const isTestSource = /(?:^|\/)src\/test\//.test(lower) || lower.endsWith("test.kt");
+    const isAnyTestSource =
+      isTestSource ||
+      /(?:^|\/)src\/(?:test|androidtest)[a-z0-9_]*\//.test(lower) ||
+      /test\.(?:kt|java)$/.test(lower);
+    const isGroovyGradle = lower.endsWith(".gradle");
+    const isGradleBuildScript =
+      isGroovyGradle ||
+      lower.endsWith(".gradle.kts") ||
+      /(?:^|\/)(?:buildsrc|build-logic|gradle\/plugins)\/.*\.(?:kt|java)$/.test(lower);
     const isDomainOrUseCases =
       /(?:^|\/)(?:domain|usecases)\/src\/main\//.test(lower);
     const isDataMain = /(?:^|\/)data\/src\/main\//.test(lower);
@@ -574,14 +644,107 @@ export function auditDiff({
     }
 
     let addedTestsInFile = 0;
+    const taintedSecretVars = new Set();
+    const taintedPathVars = new Set();
 
     for (const { line, text } of entry.addedLines) {
       const trimmed = text.trim();
 
       // Skip single-line comments for code-pattern checks
       const isLineComment = trimmed.startsWith("//");
+      const isCommentLike = isLineComment || trimmed.startsWith("*") || trimmed.startsWith("/*");
 
       // --- BLOCKERS (strictly on added/modified diff lines) ---
+
+      // Track local variable assignments holding secret expressions or secret file paths across added lines
+      if ((isGradleBuildScript || isAnyTestSource) && !isCommentLike) {
+        const assignMatch = text.match(
+          /\b(?:val|var|def|(?:final\s+)?(?:String|File|Path|Any|Object|Properties))\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(.+)$/
+        );
+        if (assignMatch) {
+          const varName = assignMatch[1];
+          const rhs = assignMatch[2];
+          if (
+            SECRET_VALUE_SOURCE_RE.test(rhs) ||
+            (FILE_READ_CALL_RE.test(rhs) && SECRET_FILE_PATH_RE.test(rhs)) ||
+            lineReferencesTaintedVar(rhs, taintedSecretVars)
+          ) {
+            taintedSecretVars.add(varName);
+          }
+          if (SECRET_FILE_PATH_RE.test(rhs)) {
+            taintedPathVars.add(varName);
+          }
+        }
+      }
+
+      // Indirect child-process secret leakage & build-time network guards (Gradle scripts & tests)
+      if (isGradleBuildScript && !isCommentLike) {
+        const isPrintLine =
+          PRINT_CALL_PAREN_RE.test(text) || (isGroovyGradle && GROOVY_PRINT_NO_PAREN_RE.test(text));
+        if (
+          isPrintLine &&
+          !isPureStaticPrintCall(text) &&
+          (GRADLE_SECRET_EXPR_RE.test(text) || lineReferencesTaintedVar(text, taintedSecretVars))
+        ) {
+          blockers.push({
+            rule: "GRADLE_SECRET_LEAK_PRINT",
+            file,
+            line,
+            message: "Indirect secret leakage guard: Gradle build script prints/logs sensitive properties or environment values to stdout."
+          });
+        }
+        if (
+          /(?:\.openConnection\s*\(|\bURL\s*\([^)]*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\.toURL\s*\(\s*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\bHttpURLConnection\b|\bHttpClient\.new(?:HttpClient|Builder)\s*\(|\bOkHttpClient\s*\(|\b(?:java\.net\.)?Socket\s*\()/i.test(text)
+        ) {
+          blockers.push({
+            rule: "GRADLE_BUILD_NETWORK_CALL",
+            file,
+            line,
+            message: "Build-time exfiltration guard: arbitrary outbound JVM network call added in Gradle build script."
+          });
+        }
+        if (NON_GRADLE_HOST_CRED_RE.test(text)) {
+          blockers.push({
+            rule: "GRADLE_SECRET_FILE_READ",
+            file,
+            line,
+            message: "Indirect secret leakage guard: Gradle build script references developer-machine credentials outside Gradle."
+          });
+        } else if (/(?:\.gradle[\\/]gradle\.properties|(?<![a-z0-9_.-])\.env(?:\.(?!(?:example|sample|template)\b)[a-z0-9_.-]+)?(?![a-z0-9_.-]))/i.test(text)) {
+          warnings.push({
+            rule: "GRADLE_SENSITIVE_FILE_READ",
+            file,
+            line,
+            message: "Gradle script references `~/.gradle/gradle.properties` or `.env*`; verify no host secrets are read or echoed during build."
+          });
+        }
+      }
+
+      if (isAnyTestSource && !isCommentLike) {
+        if (
+          PRINT_CALL_PAREN_RE.test(text) &&
+          !isPureStaticPrintCall(text) &&
+          (TEST_SECRET_EXPR_RE.test(text) || lineReferencesTaintedVar(text, taintedSecretVars))
+        ) {
+          blockers.push({
+            rule: "TEST_SECRET_LEAK_PRINT",
+            file,
+            line,
+            message: "Indirect secret leakage guard: test prints/logs BuildConfig secrets, environment variables, or local secret files to stdout."
+          });
+        }
+        if (
+          FILE_READ_CALL_RE.test(text) &&
+          (SECRET_FILE_PATH_RE.test(text) || lineReferencesTaintedVar(text, taintedPathVars))
+        ) {
+          blockers.push({
+            rule: "TEST_SECRET_FILE_READ",
+            file,
+            line,
+            message: "Indirect secret leakage guard: test reads local or developer-machine secret files directly from disk."
+          });
+        }
+      }
 
       if (isCode && isDomainOrUseCases && !isLineComment) {
         if (/^\s*import\s+(?:android\.|androidx\.|retrofit2\.)/.test(text)) {

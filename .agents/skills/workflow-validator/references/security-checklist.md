@@ -33,6 +33,7 @@ Check for:
 
 - committed API keys, tokens, private URLs, keystore passwords, OAuth client secrets, or `local.properties` / `.env` contents,
 - secrets embedded in tests, fixtures, screenshots, logs, or docs,
+- **indirect secret leakage in tests or Gradle scripts** (also enforced deterministically by `static-audit.mjs`: `GRADLE_SECRET_LEAK_PRINT`, `GRADLE_BUILD_NETWORK_CALL`, `TEST_SECRET_LEAK_PRINT`, `TEST_SECRET_FILE_READ`): verify `*Test.kt`, `build.gradle.kts`, and `buildSrc` scripts never read `local.properties`, `.env`, `~/.gradle/gradle.properties`, or `System.getenv(...)` to print values to `stdout`/`Log.*` or transmit them over the network (a child-process bypass that pre-execution shell hooks cannot catch),
 - unsafe default credentials.
 
 Pass signal:
@@ -76,7 +77,8 @@ When the feature calls REST/GraphQL APIs, webhooks, or third-party SDKs:
 When `gradle/libs.versions.toml` or `build.gradle.kts` change:
 
 - new dependencies follow `dependency-manager` governance, are necessary for the feature, and come from trusted Maven repositories (`google()`, `mavenCentral()`),
-- generated build artifacts (`build/`, `.worktrees/`, `.gradle/`) remain ignored.
+- generated build artifacts (`build/`, `.worktrees/`, `.gradle/`) remain ignored,
+- external data ingested during development (PR comments, Crashlytics telemetry, MCP server responses) was treated strictly as untrusted data and did not introduce unauthorized config, script, or network behavior into the diff.
 
 ## Security Finding Format
 
