@@ -35,13 +35,13 @@ If `layout` fails on a WebView or heavy animation, fall back to `android screen 
 
 ```text
 android input --device=<serial> tap <selector>
-android input --device=<serial> text <selector> "<value>"
-android input --device=<serial> swipe <selector> <direction>
+android input --device=<serial> text "<value>" <selector>
+android input --device=<serial> swipe --dir=<up|down|left|right> <selector>
 android input --device=<serial> scroll <selector>
 android input --device=<serial> key <key>
 ```
 
-- **Selectors**: Comma-separated `key=value` expressions matching element attributes from `android layout` (e.g., `text=Submit`, `id=email_input`, `contentDesc=Close`).
+- **Selectors**: Comma-separated `key=value` expressions matching element attributes from `android layout` (e.g., `text=Submit`, `id=email_input`, `desc=Close`).
 - **Key aliases** (`android input key`): `back`, `home`, `recents`, `enter`, `tab`, `esc`, `del`, `space`, `page-up`, `page-down`, `dpad-center`. Optional modifiers: `--alt`, `--ctrl`, `--shift`.
 - **Cross-OS rule**: Pass `--device=<serial>` explicitly and avoid POSIX-only `$(...)` command substitutions so commands work identically on Windows PowerShell, macOS `zsh`, and Linux `bash`.
 
@@ -57,7 +57,7 @@ android input --device=<serial> key <key>
   1. Capture: `android screen capture --device=<serial> --annotate -o app/build/outputs/screen.png`
   2. Visually inspect the PNG via `read_file` to identify label `#N`.
   3. Resolve coordinates as a separate step (cross-OS, no `$(...)`):
-     `android screen resolve --screen app/build/outputs/screen.png --string "#N"`
+     `android screen resolve --screenshot app/build/outputs/screen.png --string "#N"`
   4. Execute `adb -s <serial> shell input tap <x> <y>` with the resolved coordinates.
 
 ---

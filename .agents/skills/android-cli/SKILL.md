@@ -28,7 +28,12 @@ If `android` is missing or outdated, run the platform-appropriate command (or as
 - **macOS (Apple Silicon)**: `curl -fsSL https://dl.google.com/android/cli/latest/darwin_arm64/install.sh | bash`
 - **macOS (Intel)**: `curl -fsSL https://dl.google.com/android/cli/latest/darwin_x86_64/install.sh | bash`
 - **Linux**: `curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash`
-- **Windows (CMD / PowerShell)**: `curl -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "%TEMP%\i.cmd" && "%TEMP%\i.cmd"`
+- **Windows (CMD)**: `curl -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "%TEMP%\i.cmd" && "%TEMP%\i.cmd"`
+- **Windows (PowerShell)**:
+  ```powershell
+  curl.exe -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "$env:TEMP\i.cmd"
+  & "$env:TEMP\i.cmd"
+  ```
 - **Update existing CLI**: `android update` (check version via `android --version`)
 
 ## Command Routing Table
