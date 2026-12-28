@@ -50,7 +50,7 @@ Technical standards shared by the active Foundation environment across all subag
 Active technical knowledge for Android, Kotlin, Compose, and platform-specific engineering.
 
 * **adaptive**: Adaptive UI across phones, tablets, foldables, laptops, TV, and XR.
-* **android-cli**: Android CLI commands, SDK management, emulators, and related tooling.
+* **android-cli**: Cross-platform `android` CLI routing guide (SDK, emulators, semantic `android input`, headless `android preview`, conditional `android profiler`, and main-agent-only read-only `android signals`).
 * **android-intent-security**: Secure communication between Android components and Intent Redirection prevention.
 * **compose-modifier-and-layout-style**: Compose layout APIs, modifier chains, and custom layout decisions.
 * **compose-navigation-architecture**: AppState and Destinations pattern for Jetpack Compose Navigation.

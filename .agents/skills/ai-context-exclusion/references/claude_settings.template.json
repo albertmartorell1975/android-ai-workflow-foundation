@@ -19,6 +19,8 @@
       "Read(./captures/**)",
       "Read(./.externalNativeBuild/**)",
       "Read(./.cxx/**)",
+      "Read(**/*.perfetto-trace)",
+      "Read(**/*.hprof)",
       "Read(./.gradle/**)",
       "Read(./.idea/**)",
       "Read(./*.iml)",

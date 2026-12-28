@@ -25,6 +25,8 @@ keystore.properties
 /captures/
 /.externalNativeBuild/
 /.cxx/
+**/*.perfetto-trace
+**/*.hprof
 
 # 3. Gradle & Build Caches
 .gradle/

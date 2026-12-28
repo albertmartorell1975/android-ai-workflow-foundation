@@ -904,3 +904,297 @@ describe("v3.0 Foundation Manifest, Catalog & Budget Integrity", () => {
     );
   });
 });
+
+describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Audit", () => {
+  const PROTECT_JS = path.join(
+    REPO_ROOT,
+    ".agents/skills/agent-safety-hooks/references/protect-harness-files.template.js"
+  );
+  const PROTECT_PS1 = path.join(
+    REPO_ROOT,
+    ".agents/skills/agent-safety-hooks/references/protect-harness-files.template.ps1"
+  );
+
+  let tmpRoot;
+  let rootWorkspace;
+  let subagentWorktree;
+  let neutralCwd;
+  const hooks = {};
+
+  before(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-android-cli-hooks-test-"));
+    rootWorkspace = path.join(tmpRoot, "repo");
+    subagentWorktree = path.join(rootWorkspace, ".worktrees/impl-weather");
+    neutralCwd = path.join(tmpRoot, "neutral");
+    fs.mkdirSync(subagentWorktree, { recursive: true });
+    fs.mkdirSync(neutralCwd, { recursive: true });
+
+    for (const provider of PROVIDERS) {
+      const dir = path.join(tmpRoot, provider.dir);
+      fs.mkdirSync(dir, { recursive: true });
+      const hookPath = path.join(dir, "protect-harness-files.js");
+      fs.copyFileSync(PROTECT_JS, hookPath);
+      hooks[provider.name] = hookPath;
+    }
+  });
+
+  after(() => {
+    if (tmpRoot && fs.existsSync(tmpRoot)) {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("protect-harness-files.js blocks android signals/auth, standalone heapdump, and unsafe profiler/preview outputs inside subagent worktrees across all 3 providers", () => {
+    const blockedInWorktree = [
+      "android signals crashes list --firebase-app=1:123:android:abc",
+      "android --verbose signals context",
+      'android --sdk "/opt/android sdk" signals context',
+      'android --sdk="/opt/android sdk" auth status',
+      'android "signals" crashes list',
+      "printf '' | android auth status",
+      "echo ok | android signals context",
+      "android auth login",
+      'bash -c "android signals crashes describe abc"',
+      'powershell -c "android auth status"',
+      "android profiler heapdump --device=emulator-5554 --output=/tmp/heap.hprof",
+      'android profiler "heapdump" --output=/tmp/heap.hprof',
+      "android profiler leakcanary start --package=com.demo --device=emulator-5554",
+      'android profiler "leakcanary" "start" --package=com.demo',
+      "android profiler leakcanary start --package=com.demo --output=./leaks",
+      "android profiler systemtrace start --device=emulator-5554 --output=docs/trace.perfetto-trace",
+      "android profiler systemtrace start --output=app/build/outputs/../../docs/trace.perfetto-trace",
+      "android preview render --component-tree -o docs/previews",
+      "android preview render -o docs/build/outputs/previews",
+      'android preview render -o " /tmp/previews"',
+      "android preview render --output=./previews"
+    ];
+
+    const allowedInWorktree = [
+      "android preview list",
+      "android preview render --component-tree",
+      "android preview render --component-tree -o app/build/outputs/previews",
+      "android preview render --output=app\\build\\outputs\\previews",
+      "android preview render -o /tmp/previews",
+      "android preview release",
+      "android input --device=emulator-5554 tap text=Save",
+      "android profiler leakcanary start --package=com.demo --output=app/build/outputs/profiler/leakcanary",
+      "android profiler leakcanary start --package=com.demo --output=app\\build\\outputs\\profiler\\lc",
+      "android profiler leakcanary start --package=com.demo --output=$env:TEMP\\lc",
+      "android profiler leakcanary start --package=com.demo --output=%TEMP%\\lc",
+      "android profiler leakcanary events --device=emulator-5554",
+      "android profiler leakcanary stop --device=emulator-5554",
+      "android profiler systemtrace prepare --device=emulator-5554",
+      "android profiler systemtrace start --device=emulator-5554 --output=/tmp/trace.perfetto-trace",
+      "android profiler --help",
+      'git commit -m "docs: mention android signals and heapdump rules"'
+    ];
+
+    for (const provider of PROVIDERS) {
+      for (const cmd of blockedInWorktree) {
+        const res = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, cmd, subagentWorktree),
+          neutralCwd
+        );
+        assertDenied(provider.name, res, `worktree block: ${cmd}`);
+      }
+
+      for (const cmd of allowedInWorktree) {
+        const res = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, cmd, subagentWorktree),
+          neutralCwd
+        );
+        assertAllowed(provider.name, res, `worktree allow: ${cmd}`);
+      }
+
+      // Main agent in root workspace MUST remain allowed to run android signals & auth
+      for (const mainCmd of [
+        "android signals crashes list --firebase-app=1:123:android:abc",
+        "android auth status"
+      ]) {
+        const res = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, mainCmd, rootWorkspace),
+          neutralCwd
+        );
+        assertAllowed(provider.name, res, `root main-agent allow: ${mainCmd}`);
+      }
+    }
+  });
+
+  test("protect-harness-files.ps1 enforces the same Android CLI subagent guardrails on Windows PowerShell", (t) => {
+    const psBin = process.platform === "win32" ? "powershell.exe" : "pwsh";
+    const probe = spawnSync(psBin, ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], {
+      encoding: "utf8"
+    });
+    if (probe.error && probe.error.code === "ENOENT") {
+      t.skip(`PowerShell binary '${psBin}' not installed in PATH`);
+      return;
+    }
+    assert.equal(probe.error, undefined, `Failed to launch '${psBin}': ${probe.error?.message}`);
+    assert.equal(probe.status, 0, `'${psBin}' exited with ${probe.status}: ${probe.stderr}`);
+
+    const psHook = path.join(tmpRoot, ".claude/hooks/protect-harness-files.ps1");
+    fs.copyFileSync(PROTECT_PS1, psHook);
+
+    const checkCmd = [
+      "$tokens = $null; $errors = $null;",
+      `[void][System.Management.Automation.Language.Parser]::ParseFile('${psHook.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors);`,
+      "if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }"
+    ].join(" ");
+    const syntaxRes = spawnSync(psBin, ["-NoProfile", "-Command", checkCmd], { encoding: "utf8" });
+    assert.equal(syntaxRes.status, 0, `PS1 syntax error: ${syntaxRes.stderr}`);
+
+    for (const cmd of [
+      "android signals crashes list --firebase-app=1:123:android:abc",
+      'android --sdk "/opt/android sdk" signals context',
+      "printf '' | android auth status",
+      'android profiler "heapdump" --output=C:\\Temp\\heap.hprof',
+      "android profiler leakcanary start --package=com.demo",
+      "android preview render -o docs/build/outputs/previews",
+      'android preview render -o " /tmp/previews"'
+    ]) {
+      const denyRes = spawnSync(
+        psBin,
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psHook],
+        {
+          input: makeShellPayload("claude", cmd, subagentWorktree),
+          encoding: "utf8",
+          cwd: neutralCwd
+        }
+      );
+      assertDenied("claude", denyRes, `ps1 deny: ${cmd}`);
+    }
+
+    for (const cmd of [
+      "android preview render --component-tree",
+      "android profiler leakcanary start --package=com.demo --output=app\\build\\outputs\\profiler\\lc",
+      "android signals crashes list --firebase-app=1:123:android:abc"
+    ]) {
+      const targetCwd = cmd.includes("signals") ? rootWorkspace : subagentWorktree;
+      const allowRes = spawnSync(
+        psBin,
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psHook],
+        {
+          input: makeShellPayload("claude", cmd, targetCwd),
+          encoding: "utf8",
+          cwd: neutralCwd
+        }
+      );
+      assertAllowed("claude", allowRes, `ps1 allow: ${cmd}`);
+    }
+  });
+
+  test("protect-harness-files.js verifies real git check-ignore inside a git worktree", () => {
+    const gitRepo = path.join(tmpRoot, "real-git-repo");
+    fs.mkdirSync(gitRepo, { recursive: true });
+    const git = (args, cwd = gitRepo) =>
+      execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+    git(["init", "-b", "develop"]);
+    git(["config", "user.email", "test@foundation.local"]);
+    git(["config", "user.name", "Foundation Test"]);
+    fs.writeFileSync(path.join(gitRepo, ".gitignore"), "/app/build/\n.worktrees/\n", "utf8");
+    git(["add", ".gitignore"]);
+    git(["commit", "-m", "chore: gitignore"]);
+
+    const wtDir = path.join(gitRepo, ".worktrees/impl-git-ignore");
+    git(["worktree", "add", "-b", "wt/impl-git-ignore", wtDir, "develop"]);
+
+    try {
+      for (const provider of PROVIDERS) {
+        const allowRes = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, "android preview render -o app/build/outputs/previews", wtDir),
+          neutralCwd
+        );
+        assertAllowed(provider.name, allowRes, "git-ignored app/build/outputs/previews");
+
+        const denyRes = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, "android preview render -o custom/build/outputs/previews", wtDir),
+          neutralCwd
+        );
+        assertDenied(provider.name, denyRes, "non-git-ignored custom/build/outputs/previews");
+      }
+    } finally {
+      git(["worktree", "remove", wtDir, "--force"]);
+    }
+  });
+
+  test("static-audit.mjs blocks committing .perfetto-trace and .hprof artifacts while allowing deletion", () => {
+    const addDiff = [
+      "diff --git a/app/trace.perfetto-trace b/app/trace.perfetto-trace",
+      "new file mode 100644",
+      "+++ b/app/trace.perfetto-trace",
+      "@@ -0,0 +1 @@",
+      "+binary",
+      "diff --git a/dump.hprof b/dump.hprof",
+      "new file mode 100644",
+      "+++ b/dump.hprof",
+      "@@ -0,0 +1 @@",
+      "+binary"
+    ].join("\n");
+
+    const addAudit = auditDiff({ entries: parseUnifiedDiff(addDiff) });
+    const rules = addAudit.blockers.map((b) => b.rule);
+    assert.equal(rules.filter((r) => r === "PROFILER_ARTIFACT_COMMIT").length, 2);
+
+    const delDiff = [
+      "diff --git a/app/trace.perfetto-trace b/app/trace.perfetto-trace",
+      "deleted file mode 100644",
+      "--- a/app/trace.perfetto-trace",
+      "+++ /dev/null"
+    ].join("\n");
+    const delAudit = auditDiff({ entries: parseUnifiedDiff(delDiff) });
+    assert.equal(
+      delAudit.blockers.filter((b) => b.rule === "PROFILER_ARTIFACT_COMMIT").length,
+      0
+    );
+  });
+
+  test("ai-context-exclusion templates exclude profiler binaries and android-cli stays compact with valid references", () => {
+    const aiexclude = fs.readFileSync(
+      path.join(REPO_ROOT, ".agents/skills/ai-context-exclusion/references/aiexclude.template"),
+      "utf8"
+    );
+    const cursorignore = fs.readFileSync(
+      path.join(REPO_ROOT, ".agents/skills/ai-context-exclusion/references/cursorignore.template"),
+      "utf8"
+    );
+    const claudeSettings = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, ".agents/skills/ai-context-exclusion/references/claude_settings.template.json"),
+        "utf8"
+      )
+    );
+
+    assert.ok(aiexclude.includes("**/*.perfetto-trace") && aiexclude.includes("**/*.hprof"));
+    assert.ok(cursorignore.includes("**/*.perfetto-trace") && cursorignore.includes("**/*.hprof"));
+    assert.ok(claudeSettings.permissions.deny.includes("Read(**/*.perfetto-trace)"));
+    assert.ok(claudeSettings.permissions.deny.includes("Read(**/*.hprof)"));
+
+    const androidCliPath = path.join(REPO_ROOT, ".agents/skills/android-cli/SKILL.md");
+    const androidCliText = fs.readFileSync(androidCliPath, "utf8");
+    const androidCliLines = androidCliText.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
+    assert.ok(androidCliLines <= 110, `android-cli/SKILL.md should stay compact (<=110 lines), got ${androidCliLines}`);
+
+    for (const ref of ["interact.md", "journeys.md", "preview.md", "profiler.md", "signals.md"]) {
+      assert.ok(
+        fs.existsSync(path.join(REPO_ROOT, ".agents/skills/android-cli/references", ref)),
+        `Missing android-cli reference: ${ref}`
+      );
+    }
+
+    const subagentSkills = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, ".agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json"),
+        "utf8"
+      )
+    );
+    assert.ok(subagentSkills["workflow-implementer"].includes("android-cli"));
+    assert.ok(subagentSkills["workflow-validator"].includes("android-cli"));
+    assert.ok(!subagentSkills["workflow-planner"].includes("android-cli"));
+  });
+});

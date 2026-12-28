@@ -1091,8 +1091,8 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
     assert.match(gitignore, /^\.worktrees\/$/m, ".gitignore must ignore .worktrees/");
   });
 
-  test("internal relative Markdown links in README.md, CHANGELOG.md, docs/overview.md, docs/security.md, and .agents/skills/README.md resolve", () => {
-    const docs = ["README.md", "CHANGELOG.md", "docs/overview.md", "docs/security.md", ".agents/skills/README.md"];
+  test("internal relative Markdown links in README.md, CHANGELOG.md, docs/overview.md, docs/android-cli.md, docs/security.md, and .agents/skills/README.md resolve", () => {
+    const docs = ["README.md", "CHANGELOG.md", "docs/overview.md", "docs/android-cli.md", "docs/security.md", ".agents/skills/README.md"];
     const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
 
     for (const relDoc of docs) {
