@@ -25,6 +25,8 @@
  * - Cursor: .cursor/hooks/protect-harness-files.js
  */
 
+const { execFileSync } = require("child_process");
+const fs = require("fs");
 const path = require("path");
 
 const PROTECTED_PATH_TEXT_RE =
@@ -50,9 +52,11 @@ const GIT_MUTATE_RE =
   /\bgit(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+(?:=\S+)?))*\s+(?:apply\b|restore\b|rm\b|mv\b|checkout\s+(?:[^\s;|&]+\s+)?--(?=\s|$))/i;
 
 const ANDROID_CLI_CMD_RE =
-  /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["'](?:\\|(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)\S+|-v|--verbose))*\s+([a-z-]+)(?:\s+(.*))?$/i;
+  /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["'](?:\\|(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)|-v|--verbose))*\s+(["']?[a-z-]+["']?)(?:\s+(.*))?$/i;
 
 const OUTPUT_FLAG_RE = /(?:^|\s)(?:--output|-o)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s;|&><]+))/i;
+
+const NON_GRADLE_PREFIX_RE = /^(?:\.\/)?(?:docs|tests|scripts|\.agents|\.claude|\.cursor|\.github)\//i;
 
 function detectProvider(scriptFilename, payload) {
   const normalized = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
@@ -290,49 +294,113 @@ function hasOutputRedirection(segment) {
   return /(?:^|[^<])(?:[0-9]*>>?)/.test(withoutNullRedir);
 }
 
-function isSafeArtifactOutputPath(rawOut) {
+function unquoteToken(tok) {
+  if (!tok || typeof tok !== "string") return "";
+  return tok.replace(/^["']|["']$/g, "");
+}
+
+function splitPipesRespectingQuotes(str) {
+  const parts = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote && str[i - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === "|") {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+function extractLeadingTokens(str, maxCount = 2) {
+  const tokens = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(str)) !== null && tokens.length < maxCount) {
+    tokens.push((m[1] ?? m[2] ?? m[3] ?? "").toLowerCase());
+  }
+  return tokens;
+}
+
+function isGitIgnoredInWorktree(rawOut, cwd, ctx) {
+  const baseDir = ctx && ctx.worktreeRoot ? ctx.worktreeRoot : "";
+  if (!baseDir || !fs.existsSync(path.join(baseDir, ".git"))) {
+    return null; // Not a real git worktree on disk (e.g. synthetic test dir)
+  }
+  const runCwd = cwd && fs.existsSync(cwd) ? cwd : baseDir;
+  try {
+    execFileSync("git", ["check-ignore", "-q", rawOut], {
+      cwd: runCwd,
+      stdio: ["ignore", "ignore", "ignore"]
+    });
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+function isSafeArtifactOutputPath(rawOut, cwd, ctx) {
   if (!rawOut || typeof rawOut !== "string") return false;
-  const trimmed = rawOut.trim();
-  if (!trimmed) return false;
-  const slashNorm = trimmed.replace(/\\/g, "/");
+  // Preserve exact shell argument: reject leading/trailing whitespace (e.g. " /tmp/previews")
+  if (rawOut !== rawOut.trim() || rawOut.length === 0) return false;
+
+  const slashNorm = rawOut.replace(/\\/g, "/");
   const lowerRaw = slashNorm.toLowerCase();
 
-  // Reject path traversal escapes out of temp/env variables
-  if (lowerRaw.includes("..")) {
-    const collapsed = normalizePosix(slashNorm).toLowerCase();
-    if (/(?:^|\/)build\/outputs(?:\/|$)/.test(collapsed) && !collapsed.startsWith("..")) {
+  // Check OS temp directories first (reject any '..' traversal inside temp paths)
+  if (!lowerRaw.includes("..")) {
+    const collapsedTemp = normalizePosix(slashNorm).toLowerCase();
+    if (
+      collapsedTemp.startsWith("/tmp/") ||
+      collapsedTemp === "/tmp" ||
+      collapsedTemp.startsWith("/var/tmp/") ||
+      collapsedTemp.startsWith("/private/tmp/") ||
+      collapsedTemp.startsWith("/var/folders/") ||
+      collapsedTemp.startsWith("c:/windows/temp/") ||
+      /^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(collapsedTemp) ||
+      /^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|\/)/.test(lowerRaw)
+    ) {
       return true;
     }
-    return false;
   }
 
   const collapsed = normalizePosix(slashNorm).toLowerCase();
-  if (/(?:^|\/)build\/outputs(?:\/|$)/.test(collapsed)) {
-    return true;
-  }
-  if (
-    collapsed.startsWith("/tmp/") ||
-    collapsed === "/tmp" ||
-    collapsed.startsWith("/var/tmp/") ||
-    collapsed.startsWith("/private/tmp/") ||
-    collapsed.startsWith("/var/folders/") ||
-    collapsed.startsWith("c:/windows/temp/") ||
-    /^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(collapsed) ||
-    /^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|\/)/.test(lowerRaw)
-  ) {
-    return true;
-  }
-  return false;
+  if (collapsed.startsWith("..")) return false;
+  if (!/(?:^|\/)build\/outputs(?:\/|$)/.test(collapsed)) return false;
+
+  // Reject non-Gradle tracked directories (e.g. docs/build/outputs/previews)
+  const relFromWt = ctx && ctx.worktreeRoot ? relativeToBase(ctx.worktreeRoot, collapsed) : null;
+  const checkRel = relFromWt !== null ? relFromWt : collapsed;
+  if (NON_GRADLE_PREFIX_RE.test(checkRel)) return false;
+
+  // When running inside a real git worktree on disk, verify Git actually ignores the destination
+  const gitIgnored = isGitIgnoredInWorktree(rawOut, cwd, ctx);
+  if (gitIgnored === false) return false;
+
+  return true;
 }
 
-function checkAndroidCliPolicy(normSegment) {
+function checkAndroidCliPolicy(normSegment, cwd, ctx) {
   const match = normSegment.match(ANDROID_CLI_CMD_RE);
   if (!match) {
     return null;
   }
 
-  const subcommand = (match[1] || "").toLowerCase();
+  const subcommand = unquoteToken(match[1]).toLowerCase();
   const rest = (match[2] || "").trim();
+  const [action1 = "", action2 = ""] = extractLeadingTokens(rest, 2);
 
   // 1. Block production Crashlytics telemetry & Google auth inside subagent worktrees
   if (subcommand === "signals" || subcommand === "auth") {
@@ -350,7 +418,7 @@ function checkAndroidCliPolicy(normSegment) {
 
   // 2. Profiler policy: block standalone heapdump; require git-ignored/temp --output for leakcanary start & systemtrace
   if (subcommand === "profiler") {
-    if (/^heapdump\b/i.test(rest)) {
+    if (action1 === "heapdump") {
       return (
         "Blocked by Android AI Workflow Foundation harness protection hook: " +
         "Standalone 'android profiler heapdump' is disabled in subagent worktrees to prevent large binary dumps. " +
@@ -358,12 +426,12 @@ function checkAndroidCliPolicy(normSegment) {
       );
     }
 
-    const isLeakCanaryStart = /^leakcanary\s+start\b/i.test(rest);
-    const isSystemTraceCapture = /^systemtrace\b/i.test(rest) && !/^systemtrace\s+prepare\b/i.test(rest);
+    const isLeakCanaryStart = action1 === "leakcanary" && action2 === "start";
+    const isSystemTraceCapture = action1 === "systemtrace" && action2 !== "prepare";
     if (isLeakCanaryStart || isSystemTraceCapture) {
       const outMatch = rest.match(OUTPUT_FLAG_RE);
       const outVal = outMatch ? outMatch[1] || outMatch[2] || outMatch[3] || "" : "";
-      if (!isSafeArtifactOutputPath(outVal)) {
+      if (!isSafeArtifactOutputPath(outVal, cwd, ctx)) {
         return (
           "Blocked by Android AI Workflow Foundation harness protection hook: " +
           "'android profiler' captures in subagent worktrees must specify '--output' / '-o' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
@@ -374,11 +442,11 @@ function checkAndroidCliPolicy(normSegment) {
   }
 
   // 3. Preview render policy: omitting -o uses OS temp dir (safe); explicit -o must stay in git-ignored build/outputs/ or OS temp
-  if (subcommand === "preview" && /^render\b/i.test(rest)) {
+  if (subcommand === "preview" && action1 === "render") {
     const outMatch = rest.match(OUTPUT_FLAG_RE);
     if (outMatch) {
       const outVal = outMatch[1] || outMatch[2] || outMatch[3] || "";
-      if (!isSafeArtifactOutputPath(outVal)) {
+      if (!isSafeArtifactOutputPath(outVal, cwd, ctx)) {
         return (
           "Blocked by Android AI Workflow Foundation harness protection hook: " +
           "'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
@@ -408,9 +476,11 @@ function checkProtectedCommand(commandLine, cwd, ctx) {
     if (!segment) continue;
 
     const normSegment = segment.replace(/\\/g, "/");
-    const androidCliBlock = checkAndroidCliPolicy(normSegment);
-    if (androidCliBlock) {
-      return androidCliBlock;
+    for (const pipedCmd of splitPipesRespectingQuotes(normSegment)) {
+      const androidCliBlock = checkAndroidCliPolicy(pipedCmd, cwd, ctx);
+      if (androidCliBlock) {
+        return androidCliBlock;
+      }
     }
 
     if (!segmentReferencesProtectedPath(segment, cwd, ctx)) {

@@ -213,45 +213,118 @@ function Test-ProtectedTargetPath {
     return $false
 }
 
+function Split-PipesRespectingQuotes {
+    param([string]$InputStr)
+    $parts = New-Object System.Collections.Generic.List[string]
+    $cur = New-Object System.Text.StringBuilder
+    $quote = [char]0
+    for ($i = 0; $i -lt $InputStr.Length; $i++) {
+        $ch = $InputStr[$i]
+        if ($quote -ne [char]0) {
+            [void]$cur.Append($ch)
+            $prevIsEsc = ($i -gt 0 -and $InputStr[$i - 1] -eq '\')
+            if ($ch -eq $quote -and -not $prevIsEsc) { $quote = [char]0 }
+            continue
+        }
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $quote = $ch
+            [void]$cur.Append($ch)
+        } elseif ($ch -eq '|') {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+        } else {
+            [void]$cur.Append($ch)
+        }
+    }
+    $lastPiece = $cur.ToString().Trim()
+    if (-not [string]::IsNullOrWhiteSpace($lastPiece)) { $parts.Add($lastPiece) }
+    return ,$parts.ToArray()
+}
+
+function Get-LeadingTokens {
+    param([string]$InputStr, [int]$MaxCount = 2)
+    $tokens = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($InputStr)) { return ,$tokens.ToArray() }
+    $matchesCol = [regex]::Matches($InputStr, '"([^"]*)"|''([^'']*)''|(\S+)')
+    foreach ($m in $matchesCol) {
+        if ($tokens.Count -ge $MaxCount) { break }
+        $val = if ($m.Groups[1].Success) { $m.Groups[1].Value } elseif ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[3].Value }
+        $tokens.Add($val.ToLowerInvariant())
+    }
+    return ,$tokens.ToArray()
+}
+
+function Test-GitIgnoredInWorktree {
+    param([string]$RawOut, [string]$Cwd, [hashtable]$Ctx)
+    $baseDir = if ($null -ne $Ctx -and $Ctx.WorktreeRoot) { $Ctx.WorktreeRoot } else { "" }
+    if ([string]::IsNullOrWhiteSpace($baseDir)) { return $null }
+    $gitMarker = Join-Path $baseDir ".git"
+    if (-not (Test-Path -LiteralPath $gitMarker)) { return $null }
+    $runCwd = if (-not [string]::IsNullOrWhiteSpace($Cwd) -and (Test-Path -LiteralPath $Cwd)) { $Cwd } else { $baseDir }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = "git"
+        $psi.Arguments = "check-ignore -q -- `"$($RawOut.Replace('"', '\"'))`""
+        $psi.WorkingDirectory = $runCwd
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.WaitForExit()
+        return ($p.ExitCode -eq 0)
+    } catch {
+        return $false
+    }
+}
+
 function Test-SafeArtifactOutputPath {
-    param([string]$RawOut)
-    if ([string]::IsNullOrWhiteSpace($RawOut)) { return $false }
-    $trimmed = $RawOut.Trim()
-    $slashNorm = $trimmed.Replace("\", "/")
+    param([string]$RawOut, [string]$Cwd, [hashtable]$Ctx)
+    if ([string]::IsNullOrEmpty($RawOut)) { return $false }
+    if ($RawOut -cne $RawOut.Trim()) { return $false }
+    $slashNorm = $RawOut.Replace("\", "/")
     $lowerRaw = $slashNorm.ToLowerInvariant()
 
-    if ($lowerRaw.Contains("..")) {
-        $collapsed = (Normalize-PosixPath $slashNorm).ToLowerInvariant()
-        if (($collapsed -match '(?:^|/)build/outputs(?:/|$)') -and (-not $collapsed.StartsWith(".."))) {
+    if (-not $lowerRaw.Contains("..")) {
+        $collapsedTemp = (Normalize-PosixPath $slashNorm).ToLowerInvariant()
+        if ($collapsedTemp.StartsWith("/tmp/") -or
+            $collapsedTemp -eq "/tmp" -or
+            $collapsedTemp.StartsWith("/var/tmp/") -or
+            $collapsedTemp.StartsWith("/private/tmp/") -or
+            $collapsedTemp.StartsWith("/var/folders/") -or
+            $collapsedTemp.StartsWith("c:/windows/temp/") -or
+            ($collapsedTemp -match '^[a-z]:/users/[^/]+/appdata/local/temp(?:/|$)') -or
+            ($lowerRaw -match '^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|/)')) {
             return $true
         }
-        return $false
     }
 
     $collapsed = (Normalize-PosixPath $slashNorm).ToLowerInvariant()
-    if ($collapsed -match '(?:^|/)build/outputs(?:/|$)') { return $true }
-    if ($collapsed.StartsWith("/tmp/") -or
-        $collapsed -eq "/tmp" -or
-        $collapsed.StartsWith("/var/tmp/") -or
-        $collapsed.StartsWith("/private/tmp/") -or
-        $collapsed.StartsWith("/var/folders/") -or
-        $collapsed.StartsWith("c:/windows/temp/") -or
-        ($collapsed -match '^[a-z]:/users/[^/]+/appdata/local/temp(?:/|$)') -or
-        ($lowerRaw -match '^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|/)')) {
-        return $true
-    }
-    return $false
+    if ($collapsed.StartsWith("..")) { return $false }
+    if (-not ($collapsed -match '(?:^|/)build/outputs(?:/|$)')) { return $false }
+
+    $relFromWt = if ($null -ne $Ctx -and $Ctx.WorktreeRoot) { Get-RelativeToBase -Base $Ctx.WorktreeRoot -Target $collapsed } else { $null }
+    $checkRel = if ($null -ne $relFromWt) { $relFromWt } else { $collapsed }
+    if ($checkRel -match '(?i)^(?:\./)?(?:docs|tests|scripts|\.agents|\.claude|\.cursor|\.github)/') { return $false }
+
+    $gitIgnored = Test-GitIgnoredInWorktree -RawOut $RawOut -Cwd $Cwd -Ctx $Ctx
+    if ($gitIgnored -eq $false) { return $false }
+
+    return $true
 }
 
 function Test-AndroidCliPolicy {
-    param([string]$NormSeg)
-    $androidCmdRe = '(?i)^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["'']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["'']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)\S+|-v|--verbose))*\s+([a-z-]+)(?:\s+(.*))?$'
+    param([string]$NormSeg, [string]$Cwd, [hashtable]$Ctx)
+    $androidCmdRe = '(?i)^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["'']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["'']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)(?:"[^"]*"|''[^'']*''|\S+)|-v|--verbose))*\s+(["'']?[a-z-]+["'']?)(?:\s+(.*))?$'
     if (-not ($NormSeg -match $androidCmdRe)) {
         return $null
     }
 
-    $subcmd = $Matches[1].ToLowerInvariant()
+    $subcmd = ($Matches[1] -replace '^["'']|["'']$', '').ToLowerInvariant()
     $rest = if ($Matches.Count -gt 2 -and $null -ne $Matches[2]) { $Matches[2].Trim() } else { "" }
+    $lead = Get-LeadingTokens -InputStr $rest -MaxCount 2
+    $action1 = if ($lead.Count -ge 1) { $lead[0] } else { "" }
+    $action2 = if ($lead.Count -ge 2) { $lead[1] } else { "" }
 
     if ($subcmd -eq "signals" -or $subcmd -eq "auth") {
         return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'android $subcmd'. Production Crashlytics telemetry and Google authentication are reserved for the main agent in the root workspace."
@@ -264,27 +337,27 @@ function Test-AndroidCliPolicy {
     $outputFlagRe = '(?i)(?:^|\s)(?:--output|-o)(?:=|\s+)(?:"([^"]+)"|''([^'']+)''|([^\s;|&><]+))'
 
     if ($subcmd -eq "profiler") {
-        if ($rest -match '(?i)^heapdump\b') {
+        if ($action1 -eq "heapdump") {
             return "Blocked by Android AI Workflow Foundation harness protection hook: Standalone 'android profiler heapdump' is disabled in subagent worktrees to prevent large binary dumps. Use 'android profiler leakcanary' with '--output=app/build/outputs/profiler/leakcanary' instead."
         }
-        $isLeakStart = ($rest -match '(?i)^leakcanary\s+start\b')
-        $isTraceCapture = (($rest -match '(?i)^systemtrace\b') -and (-not ($rest -match '(?i)^systemtrace\s+prepare\b')))
+        $isLeakStart = ($action1 -eq "leakcanary" -and $action2 -eq "start")
+        $isTraceCapture = ($action1 -eq "systemtrace" -and $action2 -ne "prepare")
         if ($isLeakStart -or $isTraceCapture) {
             $outVal = ""
             if ($rest -match $outputFlagRe) {
                 $outVal = if ($Matches[1]) { $Matches[1] } elseif ($Matches[2]) { $Matches[2] } else { $Matches[3] }
             }
-            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal)) {
+            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal -Cwd $Cwd -Ctx $Ctx)) {
                 return "Blocked by Android AI Workflow Foundation harness protection hook: 'android profiler' captures in subagent worktrees must specify '--output' / '-o' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
             }
         }
         return $null
     }
 
-    if ($subcmd -eq "preview" -and ($rest -match '(?i)^render\b')) {
+    if ($subcmd -eq "preview" -and $action1 -eq "render") {
         if ($rest -match $outputFlagRe) {
             $outVal = if ($Matches[1]) { $Matches[1] } elseif ($Matches[2]) { $Matches[2] } else { $Matches[3] }
-            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal)) {
+            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal -Cwd $Cwd -Ctx $Ctx)) {
                 return "Blocked by Android AI Workflow Foundation harness protection hook: 'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
             }
         }
@@ -404,11 +477,14 @@ if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhite
         if ([string]::IsNullOrWhiteSpace($seg)) { continue }
         $normSeg = $seg.Replace("\", "/")
 
-        $androidCliBlock = Test-AndroidCliPolicy -NormSeg $normSeg
-        if (-not [string]::IsNullOrWhiteSpace($androidCliBlock)) {
-            $blockReason = $androidCliBlock
-            break
+        foreach ($pipedCmd in (Split-PipesRespectingQuotes -InputStr $normSeg)) {
+            $androidCliBlock = Test-AndroidCliPolicy -NormSeg $pipedCmd -Cwd $cwd -Ctx $ctx
+            if (-not [string]::IsNullOrWhiteSpace($androidCliBlock)) {
+                $blockReason = $androidCliBlock
+                break
+            }
         }
+        if (-not [string]::IsNullOrWhiteSpace($blockReason)) { break }
 
         $refsProtected = ($normSeg -match $protectedTextRe)
         if (-not $refsProtected) {

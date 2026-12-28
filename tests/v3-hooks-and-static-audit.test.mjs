@@ -948,15 +948,24 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
     const blockedInWorktree = [
       "android signals crashes list --firebase-app=1:123:android:abc",
       "android --verbose signals context",
+      'android --sdk "/opt/android sdk" signals context',
+      'android --sdk="/opt/android sdk" auth status',
+      'android "signals" crashes list',
+      "printf '' | android auth status",
+      "echo ok | android signals context",
       "android auth login",
       'bash -c "android signals crashes describe abc"',
       'powershell -c "android auth status"',
       "android profiler heapdump --device=emulator-5554 --output=/tmp/heap.hprof",
+      'android profiler "heapdump" --output=/tmp/heap.hprof',
       "android profiler leakcanary start --package=com.demo --device=emulator-5554",
+      'android profiler "leakcanary" "start" --package=com.demo',
       "android profiler leakcanary start --package=com.demo --output=./leaks",
       "android profiler systemtrace start --device=emulator-5554 --output=docs/trace.perfetto-trace",
       "android profiler systemtrace start --output=app/build/outputs/../../docs/trace.perfetto-trace",
       "android preview render --component-tree -o docs/previews",
+      "android preview render -o docs/build/outputs/previews",
+      'android preview render -o " /tmp/previews"',
       "android preview render --output=./previews"
     ];
 
@@ -1014,12 +1023,17 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
     }
   });
 
-  test("protect-harness-files.ps1 enforces the same Android CLI subagent guardrails on Windows PowerShell", () => {
+  test("protect-harness-files.ps1 enforces the same Android CLI subagent guardrails on Windows PowerShell", (t) => {
     const psBin = process.platform === "win32" ? "powershell.exe" : "pwsh";
     const probe = spawnSync(psBin, ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], {
       encoding: "utf8"
     });
-    if (probe.error || probe.status !== 0) return;
+    if (probe.error && probe.error.code === "ENOENT") {
+      t.skip(`PowerShell binary '${psBin}' not installed in PATH`);
+      return;
+    }
+    assert.equal(probe.error, undefined, `Failed to launch '${psBin}': ${probe.error?.message}`);
+    assert.equal(probe.status, 0, `'${psBin}' exited with ${probe.status}: ${probe.stderr}`);
 
     const psHook = path.join(tmpRoot, ".claude/hooks/protect-harness-files.ps1");
     fs.copyFileSync(PROTECT_PS1, psHook);
@@ -1034,9 +1048,12 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
 
     for (const cmd of [
       "android signals crashes list --firebase-app=1:123:android:abc",
-      "android profiler heapdump --output=C:\\Temp\\heap.hprof",
+      'android --sdk "/opt/android sdk" signals context',
+      "printf '' | android auth status",
+      'android profiler "heapdump" --output=C:\\Temp\\heap.hprof',
       "android profiler leakcanary start --package=com.demo",
-      "android preview render -o docs/previews"
+      "android preview render -o docs/build/outputs/previews",
+      'android preview render -o " /tmp/previews"'
     ]) {
       const denyRes = spawnSync(
         psBin,
@@ -1066,6 +1083,43 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
         }
       );
       assertAllowed("claude", allowRes, `ps1 allow: ${cmd}`);
+    }
+  });
+
+  test("protect-harness-files.js verifies real git check-ignore inside a git worktree", () => {
+    const gitRepo = path.join(tmpRoot, "real-git-repo");
+    fs.mkdirSync(gitRepo, { recursive: true });
+    const git = (args, cwd = gitRepo) =>
+      execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+    git(["init", "-b", "develop"]);
+    git(["config", "user.email", "test@foundation.local"]);
+    git(["config", "user.name", "Foundation Test"]);
+    fs.writeFileSync(path.join(gitRepo, ".gitignore"), "/app/build/\n.worktrees/\n", "utf8");
+    git(["add", ".gitignore"]);
+    git(["commit", "-m", "chore: gitignore"]);
+
+    const wtDir = path.join(gitRepo, ".worktrees/impl-git-ignore");
+    git(["worktree", "add", "-b", "wt/impl-git-ignore", wtDir, "develop"]);
+
+    try {
+      for (const provider of PROVIDERS) {
+        const allowRes = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, "android preview render -o app/build/outputs/previews", wtDir),
+          neutralCwd
+        );
+        assertAllowed(provider.name, allowRes, "git-ignored app/build/outputs/previews");
+
+        const denyRes = runHook(
+          hooks[provider.name],
+          makeShellPayload(provider.name, "android preview render -o custom/build/outputs/previews", wtDir),
+          neutralCwd
+        );
+        assertDenied(provider.name, denyRes, "non-git-ignored custom/build/outputs/previews");
+      }
+    } finally {
+      git(["worktree", "remove", wtDir, "--force"]);
     }
   });
 
