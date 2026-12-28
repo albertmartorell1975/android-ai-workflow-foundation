@@ -7,14 +7,22 @@
 #   (For the primary universal multi-platform Node.js hook, see block-rm-rf.template.js).
 #
 # Intercepts shell execution before it runs to strictly block:
-# - Destructive deletions: rm -rf, rmdir /s /q
-# - Destructive Git resets: git reset --hard
-# - Destructive Git cleans: git clean -f
-# - Autonomous PR merges: gh pr merge (must always be human-approved)
-# - Destructive force pushes: git push --force / -f
-# - Secret reads & exfiltration: reading/printing/uploading local.properties, .env*, keystore.properties,
-#   keystores (*.jks, *.keystore, *.p12, *.pfx), or service-account*.json (preserving safe local hydration)
-# - Fail-closed on malformed JSON payloads
+# - Destructive deletions: rm -rf, rmdir /s /q, rmdir /s/q, rd /s /q, Remove-Item -Recurse -Force
+# - Destructive Git resets: git reset --hard (including git -C <dir> ... and quoted Windows binaries)
+# - Destructive Git cleans: git clean -f (including git -C <dir> ... and quoted Windows binaries)
+# - Autonomous PR merges & token extraction: gh pr merge, gh auth token, gcloud auth print-*, macOS security find-*/dump-keychain, gpg --export-secret-*
+# - Dangerous Git persistence/config execution: git -c core.{hooksPath,fsmonitor,sshCommand}=... and mutating git config on those keys or credential.helper
+# - Destructive pushes: git push --force / --force-with-lease / -f / --mirror / +refspec / deleting main|master|develop
+# - Project secret reads & exfiltration (default-deny): reading/printing/uploading local.properties, .env*
+#   (excluding .env.{example,sample,template}), keystore.properties, keystores (*.jks, *.keystore, *.p12, *.pfx),
+#   or service-account*.json (preserving safe local hydration)
+# - Developer machine ($HOME / %USERPROFILE% / %APPDATA%) credentials & shell profiles (zero copy exemption):
+#   ~/.gradle/gradle.properties, ~/.gradle/init.gradle*, ~/.gradle/init.d/* (preserving project-root gradle.properties),
+#   ~/.ssh/*, SSH private keys, ~/.aws/*, ~/.config/gh/*, GitHub CLI/hosts.yml, ~/.config/gcloud/*, %APPDATA%\gcloud\*,
+#   ~/.config/configstore/firebase-tools.json, ~/.android/adbkey & keystores, ~/.git-credentials, ~/.netrc, _netrc,
+#   ~/.npmrc, ~/.pypirc, ~/.docker/config.json, ~/.kube/config, and shell startup profiles (~/.bashrc, ~/.zshrc,
+#   ~/.bash_profile, ~/.zprofile, ~/.zshenv, ~/.profile, PowerShell $PROFILE).
+# - Fail-closed on malformed JSON or non-object/array payloads
 $ErrorActionPreference = "Stop"
 
 function Resolve-Provider {
@@ -30,13 +38,16 @@ function Resolve-Provider {
     if ($norm.Contains("/.cursor/hooks/")) { return "cursor" }
     if ($norm.Contains("/.agents/hooks/")) { return "antigravity" }
 
-    if ($null -ne $Payload) {
+    if ($null -ne $Payload -and -not ($Payload -is [System.Array])) {
         $propNames = @($Payload.PSObject.Properties.Name)
-        if ($propNames -contains "hook_event_name" -and $Payload.hook_event_name -ceq "preToolUse") {
+        if ($propNames -contains "hook_event_name" -and ($Payload.hook_event_name -ceq "beforeShellExecution" -or $Payload.hook_event_name -ceq "preToolUse")) {
             return "cursor"
         }
-        if (($propNames -contains "command") -and -not ($propNames -contains "toolCall")) {
+        if (($propNames -contains "command") -and ($Payload.command -is [string]) -and -not ($propNames -contains "toolCall")) {
             return "cursor"
+        }
+        if (($propNames -contains "hook_event_name" -and $Payload.hook_event_name -ceq "BeforeTool") -or ($propNames -contains "toolCall")) {
+            return "antigravity"
         }
         if (($propNames -contains "hook_event_name" -and $Payload.hook_event_name -ceq "PreToolUse") -or
             ($propNames -contains "tool_name") -or
@@ -100,7 +111,7 @@ if ([string]::IsNullOrWhiteSpace($rawInput)) {
 $payload = $null
 try {
     $payload = ConvertFrom-Json $rawInput
-    if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType]) {
+    if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType] -or $payload -is [System.Array]) {
         throw "Hook payload must be a JSON object."
     }
 } catch {
@@ -134,102 +145,703 @@ if ([string]::IsNullOrWhiteSpace($command)) {
     exit 0
 }
 
-$blockReason = $null
-$segments = $command -split '(?:;|\|\||&&|\||&|\r?\n|`|\$\()'
+# Strictly linear O(n) wrapper prefix (no nested ambiguous quantifiers)
+$wrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\s+)*'
+$shellWrapperPrefix = "^[\s({]*${wrapperTokens}(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w.-]+[\\/])+)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\s+[""'``]?[\s({]*)*${wrapperTokens}"
+$gitGlobalOpts = '(?:(?:-[Cc](?:\s+|(?=\S))(?:"[^"]*"|''[^'']*''|\S+)|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source|list-cmds)(?:=|\s+)(?:"[^"]*"|''[^'']*''|\S+)|--(?:no-pager|bare|literal-pathspecs|no-optional-locks|paginate|no-advice|no-replace-objects|no-lazy-fetch|exec-path|html-path|man-path|info-path)|-[pP])\s+)*'
+$binPathPrefix = '(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:[\\/](?:[^"''`\\/]+[\\/])+)?|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?)?'
+$gitBinPrefix = "${binPathPrefix}git(?:\.exe)?[""']?"
+$ghBinPrefix = "${binPathPrefix}gh(?:\.exe)?[""']?"
 
-foreach ($seg in $segments) {
-    $trimmed = $seg.Trim()
-    if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+$gitSafeMetadataRe = "(?is)${shellWrapperPrefix}(${gitBinPrefix}\s+${gitGlobalOpts})(commit|tag|log|grep)\b(.*)$"
+$gitResetHardRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+${gitGlobalOpts}reset\b[^;|&`n]*--hard\b"
+$gitCleanForceRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+${gitGlobalOpts}clean\b[^;|&`n]*(?:-[a-zA-Z]*f|--force\b)"
+$ghCmdRe = "(?i)${shellWrapperPrefix}${ghBinPrefix}(?:\s+(.*))?$"
+$gcloudCmdRe = "(?i)${shellWrapperPrefix}${binPathPrefix}gcloud(?:\.exe|\.cmd|\.bat)?[""']?(?:\s+(.*))?$"
+$macosSecurityCmdRe = "(?i)${shellWrapperPrefix}${binPathPrefix}security[""']?(?:\s+(.*))?$"
+$gpgExportSecretRe = "(?i)${shellWrapperPrefix}${binPathPrefix}gpg2?(?:\.exe)?[""']?\b[^;|&`n]*--export-secret-(?:keys?|subkeys)\b"
+$gitDangerousInlineConfigRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\b[^;|&`n]*(?:^|\s)(?:-c(?:\s+|(?=\S))|--config-env(?:=|\s+))[""']?(?:core\.(?:hookspath|fsmonitor|sshcommand)|credential(?:\.[^=\s""']+)?\.helper)[""']?\s*="
+$gitConfigCmdRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+${gitGlobalOpts}config\b(.*)$"
+$dangerousGitConfigKeyRe = '(?i)^(?:core\.(?:hookspath|fsmonitor|sshcommand)|credential(?:\.[^=\s"'']+)?\.helper)$'
+$gitPushCmdRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+${gitGlobalOpts}push\b(.*)$"
+$rmPrefixRe = "(?i)${shellWrapperPrefix}${binPathPrefix}(?:rm|rmdir|rd|del|erase|remove-item|ri)(?:\.exe)?[""']?\b(.*)$"
+$protectedRemoteBranchRe = '(?i)^(?:(?:refs/)?heads/)?(?:main|master|develop)$'
 
-    # 1. rm -rf or rmdir /s /q (including shell wrappers like bash -c)
-    if ($trimmed -match '(?i)^\s*(?:(?:sudo|command|nohup|env|busybox)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["'']?\s*)*(?:\\|(?:\/[\w.-]+)+\/)?(?:rm|rmdir|del)\b(.*)$') {
-        $argsPart = $Matches[1]
-        $hasRecursive = ($argsPart -match '(?i)(?:^|\s)-[a-zA-Z]*[rR]' -or $argsPart -match '(?i)--recursive' -or $argsPart -match '(?i)(?:^|\s)\/[sS](?:\s|$)')
-        $hasForce = ($argsPart -match '(?i)(?:^|\s)-[a-zA-Z]*f' -or $argsPart -match '(?i)--force' -or $argsPart -match '(?i)(?:^|\s)-fo(?:rce)?\b' -or $argsPart -match '(?i)(?:^|\s)\/[qQ](?:\s|$)')
-        if ($hasRecursive -and $hasForce) {
-            $blockReason = "Blocked by Android AI Workflow Foundation safety hook: Executing 'rm -rf' (recursive forced deletion) is strictly prohibited to prevent accidental data loss."
-            break
+$secretPattern = '(?:local\.properties|keystore\.properties|\.env(?:\.(?!(?:example|sample|template)(?=$|[\s"''`);,|&><}\]]))[a-z0-9_.-]+)?|[^\s"''`(=@<,:;{/\\]*\.(?:jks|keystore|p12|pfx)|service-account[^\s"''`(=@<,:;{/\\]*\.json)'
+$secretTargetRe = "(?i)(?:^|[\s""'``(=@<,:;{/\\])$secretPattern(?=$|[\s""'``);,|&><}\]])"
+$secretRedirRe = "(?i)<\s*[""']?[^\s""'``]*?$secretPattern(?=$|[\s""'``);,|&><}\]])"
+
+$homeRootPrefix = '(?:~|\$home|\$\{home\}|\$\{?env:home\}?|%userprofile%|\$\{?env:userprofile\}?|%appdata%|\$\{?env:appdata\}?|/root|/users/[^"''`/]+|/home/[^"''`/]+|[a-z]:/users/[^"''`/]+)'
+$homeSensitiveParts = @(
+    '(?:^|[\s"''`(=@<,:;{/])\.gradle/(?:gradle\.properties|init\.gradle(?:\.kts)?)(?=$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])\.gradle/init\.d(?:/|$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])\.ssh(?:/|$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)(?!\.pub\b)(?=$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])\.aws(?:/|$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])\.config/(?:gh|gcloud)(?:/|$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])\.config/configstore/firebase-tools\.json(?=$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])(?:%appdata%|\$\{?env:appdata\}?|appdata/roaming)/gcloud(?:/|$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])github\s+cli/hosts\.yml(?=$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])\.android/(?:adbkey|[^\s"''`/;,&|><]*\.(?:jks|keystore|p12|pfx))(?=$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])(?:\.git-credentials|\.netrc|_netrc|\.pypirc|\.docker/config\.json|\.kube/config)(?=$|[\s"''`);,|&><}\]])',
+    "(?:^|[\s""'``(=@<,:;{])$homeRootPrefix/\.npmrc(?=$|[\s""'``);,|&><}\]])",
+    '(?:^|[\s"''`(=@<,:;{/])(?:\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.zshenv|\.profile)(?=$|[\s"''`);,|&><}\]])',
+    '(?:^|[\s"''`(=@<,:;{/])(?:microsoft\.powershell_profile\.ps1|(?:windows)?powershell/profile\.ps1)(?=$|[\s"''`);,|&><}\]])',
+    '(?<![a-z0-9_])\$(?:\{profile\}|profile(?:\.[a-z0-9_]+)?)(?=$|[\s"''`);,|&><}\]/])'
+)
+$homeSensitiveRe = "(?i)" + ([string]::Join("|", $homeSensitiveParts))
+
+function Get-ShellTokens {
+    param([string]$ArgsText)
+    $list = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($ArgsText)) { return ,$list.ToArray() }
+    $matchesCol = [regex]::Matches($ArgsText, '(?:"[^"]*"|''[^'']*''|[^\s"'']+)+')
+    foreach ($m in $matchesCol) {
+        $cleaned = ($m.Value -replace '^["''`]+|["''`]+$', '') -replace '["'']', ''
+        if (-not [string]::IsNullOrEmpty($cleaned)) {
+            $list.Add($cleaned)
+        }
+    }
+    return ,$list.ToArray()
+}
+
+function ConvertTo-CollapsedPathText {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return "" }
+    $out = $Text.Replace("\", "/")
+    $out = $out -replace '(?<!:)/{2,}', '/'
+    for ($i = 0; $i -lt 8; $i++) {
+        $next = $out -replace '/\./', '/'
+        $next = $next -replace '/(?!\.\.(?:/|$))[^/\s"''`(=@<,:;{]+/\.\.(?=/|$|[\s"''`);,|&><}\]])', ''
+        if ($next -ceq $out) { break }
+        $out = $next
+    }
+    return $out
+}
+
+$shellExecPayloadRe = "(?is)^[\s({]*${wrapperTokens}(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w.-]+[\\/])+)?(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+|(?:eval|invoke-expression|iex)))\s+(.+)$"
+
+function Remove-QuotedText {
+    param([string]$Text)
+    $sb = New-Object System.Text.StringBuilder
+    $quote = [char]0
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        if ($quote -ne [char]0) {
+            if ($ch -eq $quote) {
+                if ($quote -eq "'") {
+                    $quote = [char]0
+                } else {
+                    $bs = 0
+                    for ($k = $i - 1; $k -ge 0 -and $Text[$k] -eq '\'; $k--) { $bs++ }
+                    if (($bs % 2) -eq 0) { $quote = [char]0 }
+                }
+            }
+            continue
+        }
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $quote = $ch
+            [void]$sb.Append(' ')
+        } else {
+            [void]$sb.Append($ch)
+        }
+    }
+    return $sb.ToString()
+}
+
+function Split-CommandSegmentsRespectingQuotes {
+    param([string]$InputStr)
+    $parts = New-Object System.Collections.Generic.List[string]
+    $cur = New-Object System.Text.StringBuilder
+    $quote = [char]0
+    for ($i = 0; $i -lt $InputStr.Length; $i++) {
+        $ch = $InputStr[$i]
+        $next = if (($i + 1) -lt $InputStr.Length) { $InputStr[$i + 1] } else { [char]0 }
+
+        if ($quote -eq "'") {
+            [void]$cur.Append($ch)
+            if ($ch -eq "'") { $quote = [char]0 }
+            continue
+        }
+        if ($quote -eq '"') {
+            if ($ch -eq '"') {
+                $bs = 0
+                for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
+                [void]$cur.Append($ch)
+                if (($bs % 2) -eq 0) { $quote = [char]0 }
+                continue
+            }
+            $bs = 0
+            for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
+            if (($bs % 2) -eq 0) {
+                if ($ch -eq '`') {
+                    $piece = $cur.ToString().Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                    [void]$cur.Clear()
+                    continue
+                }
+                if ($ch -eq '$' -and $next -eq '(') {
+                    $piece = $cur.ToString().Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                    [void]$cur.Clear()
+                    $i++
+                    continue
+                }
+            }
+            [void]$cur.Append($ch)
+            continue
+        }
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $quote = $ch
+            [void]$cur.Append($ch)
+            continue
+        }
+        if ($ch -eq ';' -or $ch -eq "`n" -or $ch -eq "`r" -or $ch -eq '`') {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            continue
+        }
+        if ($ch -eq '$' -and $next -eq '(') {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            $i++
+            continue
+        }
+        if (($ch -eq '&' -and $next -eq '&') -or ($ch -eq '|' -and $next -eq '|')) {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            $i++
+            continue
+        }
+        if ($ch -eq '|') {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            continue
+        }
+        if ($ch -eq '&') {
+            $prev = if ($i -gt 0) { $InputStr[$i - 1] } else { [char]0 }
+            if ($prev -ne '>' -and $next -ne '>') {
+                $piece = $cur.ToString().Trim()
+                if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                [void]$cur.Clear()
+                continue
+            }
+        }
+        [void]$cur.Append($ch)
+    }
+    $lastPiece = $cur.ToString().Trim()
+    if (-not [string]::IsNullOrWhiteSpace($lastPiece)) { $parts.Add($lastPiece) }
+    return ,$parts.ToArray()
+}
+
+function Get-WrappedShellPayload {
+    param([string]$Segment)
+    if ([string]::IsNullOrWhiteSpace($Segment)) { return $null }
+    if (-not ($Segment -match $shellExecPayloadRe)) { return $null }
+    $body = ($Matches[1].Trim() -replace '[)}]+$', '').Trim()
+    if ([string]::IsNullOrEmpty($body)) { return $null }
+    if ($body.StartsWith('"') -and $body.EndsWith('"') -and $body.Length -ge 2) {
+        return (($body.Substring(1, $body.Length - 2)) -replace '\\(["\\])', '$1').Trim()
+    }
+    if ($body.StartsWith("'") -and $body.EndsWith("'") -and $body.Length -ge 2) {
+        return ($body.Substring(1, $body.Length - 2)).Trim()
+    }
+    return $null
+}
+
+function Test-GitSafeMetadataSegment {
+    param([string]$Seg)
+    $norm = ConvertTo-CollapsedPathText -Text $Seg
+    if (-not ($norm -match $gitSafeMetadataRe)) { return $false }
+    $gitPrefix = $Matches[1]
+    $subcmd = $Matches[2].ToLowerInvariant()
+    $trailingArgs = $Matches[3]
+
+    $cleanedRedir = ((Remove-QuotedText -Text $norm) -replace '(?i)\b2>\s*/dev/null\b', '') -replace '\b[0-9]*>&[0-9]+\b', ''
+    if ($cleanedRedir -match '(?:^|[^<])(?:[0-9]*>>?)|<') { return $false }
+
+    if (($gitPrefix -match $homeSensitiveRe) -or ($gitPrefix -match $secretTargetRe)) { return $false }
+
+    $tokens = Get-ShellTokens -ArgsText $trailingArgs
+    foreach ($tok in $tokens) {
+        if (($tok -match '(?i)^--(?:no-index|untracked|no-exclude-standard)$') -or
+            ($tok -match '(?i)^--(?:file|template|pathspec-from-file|output)(?:=|$)')) {
+            return $false
+        }
+        if (($subcmd -eq "commit" -or $subcmd -eq "tag") -and ($tok -cmatch '^-[a-zA-Z]*[Ft]')) {
+            return $false
+        }
+        if (($subcmd -eq "grep") -and ($tok -cmatch '^-[a-zA-Z]*[uf]')) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Get-CliPositionalTokens {
+    param(
+        [string]$ArgsText,
+        [string]$ValueFlagRe,
+        [int]$MaxCount = 3
+    )
+    $tokens = Get-ShellTokens -ArgsText $ArgsText
+    $pos = New-Object System.Collections.Generic.List[string]
+    $afterDoubleDash = $false
+    for ($i = 0; $i -lt $tokens.Count -and $pos.Count -lt $MaxCount; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") {
+            $afterDoubleDash = $true
+            continue
+        }
+        if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+            if ((-not $tok.Contains("=")) -and (-not [string]::IsNullOrEmpty($ValueFlagRe)) -and ($tok -match $ValueFlagRe)) {
+                $i++
+            }
+            continue
+        }
+        $pos.Add($tok.ToLowerInvariant())
+    }
+    return ,$pos.ToArray()
+}
+
+function Test-BlockedExternalCliSegment {
+    param([string]$Seg)
+    if ($Seg -match $ghCmdRe) {
+        $argsPart = if ($Matches.Count -gt 1 -and $null -ne $Matches[1]) { $Matches[1] } else { "" }
+        $pos = Get-CliPositionalTokens -ArgsText $argsPart -ValueFlagRe '(?i)^(?:-R|--repo|-h|--hostname|-q|--jq|-t|--template|-F|--body-file|-b|--body|-f|--field)$' -MaxCount 3
+        if ($pos.Count -ge 2 -and $pos[0] -eq "pr" -and $pos[1] -eq "merge") {
+            return "Blocked by Android AI Workflow Foundation safety hook: Autonomous 'gh pr merge' is strictly prohibited. Merging a Pull Request is exclusively reserved for human review on GitHub."
+        }
+        if ($pos.Count -ge 2 -and $pos[0] -eq "auth" -and $pos[1] -eq "token") {
+            return "Blocked by Android AI Workflow Foundation safety hook: Executing 'gh auth token' is strictly prohibited to prevent printing GitHub authentication tokens into AI context."
         }
     }
 
-    # 2. git reset --hard
-    if ($trimmed -match '(?i)\bgit\s+reset\s+--hard\b') {
-        $blockReason = "Blocked by Android AI Workflow Foundation safety hook: Executing 'git reset --hard' is strictly prohibited because it can permanently discard uncommitted changes. Please manage Git state cleanly or ask the user."
-        break
+    if ($Seg -match $gcloudCmdRe) {
+        $argsPart = if ($Matches.Count -gt 1 -and $null -ne $Matches[1]) { $Matches[1] } else { "" }
+        $pos = Get-CliPositionalTokens -ArgsText $argsPart -ValueFlagRe '(?i)^(?:--project|--account|--configuration|--billing-project|--impersonate-service-account|--format|--verbosity|--filter|--flatten|--sort-by|--limit|--page-size|--universe-domain)$' -MaxCount 4
+        if ($pos.Count -ge 2 -and $pos[0] -eq "auth" -and (
+                $pos[1] -eq "print-access-token" -or
+                $pos[1] -eq "print-identity-token" -or
+                ($pos.Count -ge 3 -and $pos[1] -eq "application-default" -and $pos[2] -eq "print-access-token"))) {
+            return "Blocked by Android AI Workflow Foundation safety hook: Executing 'gcloud auth print-access-token' / 'print-identity-token' is strictly prohibited to prevent leaking Google Cloud/Firebase tokens."
+        }
     }
 
-    # 3. git clean -f
-    if ($trimmed -match '(?i)\bgit\s+clean\s+-[a-zA-Z]*f' -or $trimmed -match '(?i)\bgit\s+clean\s+.*--force\b') {
-        $blockReason = "Blocked by Android AI Workflow Foundation safety hook: Executing 'git clean -f' (forced untracked removal) is strictly prohibited."
-        break
+    if ($Seg -match $macosSecurityCmdRe) {
+        $argsPart = if ($Matches.Count -gt 1 -and $null -ne $Matches[1]) { $Matches[1] } else { "" }
+        $pos = Get-CliPositionalTokens -ArgsText $argsPart -ValueFlagRe '(?i)^-p$' -MaxCount 2
+        if ($pos.Count -ge 1 -and ($pos[0] -match '(?i)^(?:find-(?:generic|internet)-password|dump-keychain)$')) {
+            return "Blocked by Android AI Workflow Foundation safety hook: Extracting secrets from macOS Keychain via 'security' is strictly prohibited."
+        }
     }
 
-    # 4. gh pr merge
-    if ($trimmed -match '(?i)\bgh\s+pr\s+merge\b') {
-        $blockReason = "Blocked by Android AI Workflow Foundation safety hook: Autonomous 'gh pr merge' is strictly prohibited. Merging a Pull Request is exclusively reserved for human review on GitHub."
-        break
+    if ($Seg -match $gpgExportSecretRe) {
+        return "Blocked by Android AI Workflow Foundation safety hook: Exporting GPG private keys via 'gpg --export-secret-*' is strictly prohibited."
     }
 
-    # 5. git push --force
-    if ($trimmed -match '(?i)\bgit\s+push\s+.*(?:--force\b|-f\b)') {
-        $blockReason = "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push --force' or '-f') is strictly prohibited."
-        break
-    }
+    return $null
 }
 
-# 6. Secret-Read / Exfiltration Prevention
-if ([string]::IsNullOrWhiteSpace($blockReason)) {
-    $secretPattern = '(?:local\.properties|keystore\.properties|\.env(?:\.(?:local|development|staging|production|[a-z0-9_-]+\.local))?|[^\s"''`(=@<,:;{/\\]*\.(?:jks|keystore|p12|pfx)|service-account[^\s"''`(=@<,:;{/\\]*\.json)'
-    $secretTargetRe = "(?i)(?:^|[\s""'``(=@<,:;{/\\])$secretPattern(?=$|[\s""'``);,|&><}\]])"
-    $secretRedirRe = "(?i)<\s*[""']?[^\s""'``]*?$secretPattern(?=$|[\s""'``);,|&><}\]])"
-    $blockedSecretVerbs = 'cat|tac|nl|od|xxd|hexdump|strings|type|get-content|gc|head|tail|less|more|bat|grep|egrep|fgrep|rg|ag|findstr|select-string|sls|awk|gawk|sed|cut|sort|uniq|tr|base64|certutil|curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|rsync|nc|ncat|gh|node|python|python3|py|perl|ruby|pwsh|powershell|sh|bash|zsh|cmd|source'
-    $blockedSecretCmdRe = "(?i)^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*\(?\s*(?:[""'](?:\\|(?:\/[^""'``/]+)+\/|[A-Za-z]:[\\/](?:[^""'``\\/]+[\\/])+)?(?:$blockedSecretVerbs)(?:\.exe)?[""'](?=$|[\s""'``(/])|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?(?:$blockedSecretVerbs)(?:\.exe)?(?=$|[\s""'``(/])|\.(?=\s))"
-    $safeCopyCmdRe = '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?(?:cp|copy-item)\b'
-    $unsafeCopyDestRe = '(?i)(?:^|\s)["'']?(?:\/dev\/(?:stdout|stderr|tty|fd\/\d+)|-)["'']?(?=$|\s)'
-    $safeCheckCmdRe = '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*\(?\s*(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b)'
-    $psHydrationIfRe = '(?is)^\s*if\s*\(\s*([^)]+)\s*\)\s*\{\s*(.+?)(?:\s*\})?\s*$'
-    $secretReason = "Blocked by Android AI Workflow Foundation safety hook: Reading, inspecting, or exfiltrating protected secret files (local.properties, .env*, keystore.properties, keystores, service-account*.json) via shell commands is prohibited."
+function Test-DangerousGitConfig {
+    param([string]$Seg)
+    if ($Seg -match $gitDangerousInlineConfigRe) {
+        return "Blocked by Android AI Workflow Foundation safety hook: Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
+    }
+    if (-not ($Seg -match $gitConfigCmdRe)) {
+        return $null
+    }
+    $tokens = Get-ShellTokens -ArgsText $Matches[1]
+    $isReadOnly = $false
+    $isExplicitWrite = $false
+    $afterDoubleDash = $false
+    $sawSubcmd = $false
+    $positional = New-Object System.Collections.Generic.List[string]
 
-    if ($command -match $secretTargetRe) {
-        if ($command -match '(?<!\|)\|(?!\|)' -or $command -match $secretRedirRe) {
-            $blockReason = $secretReason
-        } else {
-            $secretSegs = $command -split '(?:;|\|\||&&|(?<!>)&(?!>)|\r?\n|`|\$\()'
-            foreach ($s in $secretSegs) {
-                $t = $s.Trim()
-                if ([string]::IsNullOrWhiteSpace($t) -or -not ($t -match $secretTargetRe)) {
-                    continue
+    for ($i = 0; $i -lt $tokens.Count; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") {
+            $afterDoubleDash = $true
+            continue
+        }
+        if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+            if ($tok -match '(?i)^(?:-l|--list|--get|--get-all|--get-regexp|--get-urlmatch|-h|--help)$') {
+                $isReadOnly = $true
+            } elseif ($tok -match '(?i)^(?:--add|--replace-all|--unset|--unset-all)$') {
+                $isExplicitWrite = $true
+            } elseif ($tok -match '(?i)^(?:-f|--file|--blob|--type|-t|--default|--comment|--value)$') {
+                $i++
+            }
+            continue
+        }
+        if ((-not $afterDoubleDash) -and (-not $sawSubcmd) -and ($positional.Count -eq 0)) {
+            if ($tok -match '(?i)^(?:get|list)$') {
+                $isReadOnly = $true
+                $sawSubcmd = $true
+                continue
+            }
+            if ($tok -match '(?i)^(?:set|unset)$') {
+                $isExplicitWrite = $true
+                $sawSubcmd = $true
+                continue
+            }
+        }
+        $positional.Add($tok)
+    }
+
+    if ($isReadOnly -and (-not $isExplicitWrite)) {
+        return $null
+    }
+
+    for ($idx = 0; $idx -lt $positional.Count; $idx++) {
+        $key = $positional[$idx]
+        if (($key -match $dangerousGitConfigKeyRe) -and ($isExplicitWrite -or ($idx -lt ($positional.Count - 1)))) {
+            return "Blocked by Android AI Workflow Foundation safety hook: Modifying dangerous Git config key '$key' is strictly prohibited to prevent persistent hook or credential-helper hijacking."
+        }
+    }
+    return $null
+}
+
+function Test-SafeHydrationDest {
+    param([string]$RawDest)
+    if ([string]::IsNullOrWhiteSpace($RawDest)) { return $false }
+    $cleaned = ($RawDest.Trim() -replace '^["'']|["'']$', '')
+    if ([string]::IsNullOrWhiteSpace($cleaned) -or ($cleaned -match $script:unsafeCopyDestRe)) { return $false }
+    if ($cleaned.Contains("..")) { return $false }
+    $norm = ConvertTo-CollapsedPathText -Text $cleaned
+    if ($norm -match '(?:^|/)\.\.(?:/|$)') { return $false }
+    if (-not ($norm -match '(?i)(?:^|/)\.worktrees/([^/]+)(/.*)?$')) { return $false }
+    if ($Matches[1] -match '^\.\.?$') { return $false }
+    $rest = if ($Matches.Count -gt 2 -and $null -ne $Matches[2]) { $Matches[2] } else { "" }
+    if ([string]::IsNullOrEmpty($rest) -or $rest.EndsWith("/")) { return $true }
+    $basename = $rest.Substring($rest.LastIndexOf("/") + 1)
+    return ($basename -match $secretTargetRe)
+}
+
+function Test-ValidCopyDest {
+    param([string]$StrippedCmd, [bool]$ForceWorktreeDest = $false)
+    if (-not ($StrippedCmd -match '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?(?:cp|copy-item)\b(.*)$')) {
+        return $false
+    }
+    $tokens = Get-ShellTokens -ArgsText $Matches[1]
+    $sources = New-Object System.Collections.Generic.List[string]
+    $explicitDest = ""
+    $afterDoubleDash = $false
+
+    for ($i = 0; $i -lt $tokens.Count; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+        if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+            if ($tok -match '(?i)^-des(?:t(?:i(?:n(?:a(?:t(?:i(?:o(?:n)?)?)?)?)?)?)?)?(?::(.+))?$') {
+                if ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1])) {
+                    $explicitDest = $Matches[1]
+                } else {
+                    if (($i + 1) -lt $tokens.Count) { $explicitDest = $tokens[$i + 1] }
+                    $i++
                 }
-                if ($t -match $psHydrationIfRe) {
-                    $cond = $Matches[1].Trim()
-                    $body = $Matches[2].Trim()
-                    $condSafe = ($cond -match $safeCheckCmdRe) -and (-not $cond.Contains("{")) -and (-not ($cond -match '(?<!\|)\|(?!\|)'))
-                    $bodyIsSafeCopy = (-not ($body -match '(?<!\|)\|(?!\|)')) -and ($body -match $safeCopyCmdRe) -and (-not ($body -match $unsafeCopyDestRe))
-                    $bodyIsNonSecretSafe = (-not ($body -match '(?<!\|)\|(?!\|)')) -and (-not ($body -match $secretTargetRe)) -and (-not ($body -match $blockedSecretCmdRe))
-                    if ($condSafe -and ($bodyIsSafeCopy -or $bodyIsNonSecretSafe)) {
+            } elseif ($tok -match '(?i)^(?:-t|--target-directory)$') {
+                if (($i + 1) -lt $tokens.Count) { $explicitDest = $tokens[$i + 1] }
+                $i++
+            } elseif ($tok -match '(?i)^--target-directory=(.+)$') {
+                $explicitDest = $Matches[1]
+            } elseif ($tok -cmatch '^-t(.+)$') {
+                $explicitDest = $Matches[1]
+            } elseif ($tok -match '(?i)^-p(?:a(?:t(?:h)?)?)?(?::(.+))?$') {
+                if ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1])) {
+                    $sources.Add($Matches[1])
+                } else {
+                    if (($i + 1) -lt $tokens.Count) { $sources.Add($tokens[$i + 1]) }
+                    $i++
+                }
+            } elseif ($tok -match '(?i)^-(?:lp|li(?:t(?:e(?:r(?:a(?:l(?:p(?:a(?:t(?:h)?)?)?)?)?)?)?)?)?)(?::(.+))?$') {
+                if ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1])) {
+                    $sources.Add($Matches[1])
+                } else {
+                    if (($i + 1) -lt $tokens.Count) { $sources.Add($tokens[$i + 1]) }
+                    $i++
+                }
+            } elseif ($tok -match '(?i)^-(?:ea|e(?:r(?:r(?:o(?:r(?:a(?:c(?:t(?:i(?:o(?:n)?)?)?)?)?)?)?)?)?)?)(?::(.+))?$') {
+                if (-not ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1]))) {
+                    $i++
+                }
+            } elseif (($tok -cmatch '^-[npfvRLHP]+$') -or
+                      ($tok -match '(?i)^--(?:no-clobber|force|preserve(?:=.*)?)$') -or
+                      ($tok -match '(?i)^-f(?:o(?:r(?:c(?:e)?)?)?)?$')) {
+                # Known safe hydration boolean flag
+            } else {
+                # Fail closed on unrecognized flags to prevent argument shifting
+                return $false
+            }
+            continue
+        }
+        $sources.Add($tok)
+    }
+
+    $dest = $explicitDest
+    $actualSources = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrEmpty($dest)) {
+        if ($sources.Count -lt 2) { return $false }
+        $dest = $sources[$sources.Count - 1]
+        for ($k = 0; $k -lt ($sources.Count - 1); $k++) { $actualSources.Add($sources[$k]) }
+    } else {
+        if ($sources.Count -lt 1) { return $false }
+        foreach ($src in $sources) { $actualSources.Add($src) }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($dest) -or ($dest -match $script:unsafeCopyDestRe)) { return $false }
+    $touchesSecret = $ForceWorktreeDest
+    if (-not $touchesSecret) {
+        foreach ($src in $actualSources) {
+            if ($src -match $secretTargetRe) { $touchesSecret = $true; break }
+        }
+    }
+    if ($touchesSecret) {
+        return (Test-SafeHydrationDest -RawDest $dest)
+    }
+    return $true
+}
+
+$script:safeCopyCmdRe = '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?(?:cp|copy-item)\b'
+$script:unsafeCopyDestRe = '(?i)(?:^|\s)["'']?(?:\/dev\/(?:stdout|stderr|tty|fd\/\d+)|-)["'']?(?=$|\s)'
+$script:safeCheckCmdRe = '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b)'
+$script:psHydrationIfRe = '(?is)^\s*if\s*\(\s*([^)]+)\s*\)\s*\{\s*(.+?)(?:\s*\})?\s*$'
+$script:safeHydrationLoopHeaderRe = '(?i)^\s*for\s+[A-Za-z_][A-Za-z0-9_]*\s+in\s+[^{}()<>]+$'
+$script:safePsForeachPrefixRe = '(?is)^\s*foreach\s*\(\s*\$[A-Za-z_][A-Za-z0-9_]*\s+in\s+@\([^)]+\)\s*\)\s*(.*)$'
+$script:safeHydrationStandaloneKwRe = '(?i)^(?:fi|done|do|else|true)$'
+$script:safePsLoopIfHeaderRe = '(?i)^if\s*\(\s*(?:test-path\s+["'']?\$[a-z_][a-z0-9_]*["'']?|\$lastexitcode\s+-eq\s+0)\s*\)$'
+$script:safeHydrationCmdRe = '(?i)^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b|mkdir\b|new-item\b)'
+$script:secretReason = "Blocked by Android AI Workflow Foundation safety hook: Reading, inspecting, or exfiltrating protected secret files (local.properties, .env*, keystore.properties, keystores, service-account*.json) via shell commands is prohibited."
+
+function Test-SafeCopySeg {
+    param([string]$Raw, [bool]$ForceWorktreeDest = $false)
+    $withoutNull = (($Raw -replace '(?i)\b2>\s*/dev/null\b', '') -replace '\b[0-9]*>&[0-9]+\b', '').Trim()
+    $stripped = if ((-not $withoutNull.Contains("{")) -and $withoutNull.EndsWith("}")) {
+        $withoutNull.Substring(0, $withoutNull.Length - 1).Trim()
+    } else {
+        $withoutNull
+    }
+    if ($stripped -match '[{}()<>]') { return $false }
+    return (($stripped -match $script:safeCopyCmdRe) -and (-not ($stripped -match $script:unsafeCopyDestRe)) -and (Test-ValidCopyDest -StrippedCmd $stripped -ForceWorktreeDest $ForceWorktreeDest))
+}
+
+function Test-SafeCheckSeg {
+    param([string]$Raw)
+    $withoutNull = (($Raw -replace '(?i)\b2>\s*/dev/null\b', '') -replace '\b[0-9]*>&[0-9]+\b', '').Trim()
+    $stripped = if ($withoutNull.StartsWith("(") -and $withoutNull.EndsWith(")")) {
+        $withoutNull.Substring(1, $withoutNull.Length - 2).Trim()
+    } else {
+        $withoutNull
+    }
+    if ($stripped -match '[{}()<>]') { return $false }
+    return ($stripped -match $script:safeCheckCmdRe)
+}
+
+function Test-SafeHydrationClause {
+    param([string]$RawClause)
+    $withoutNull = (($RawClause -replace '(?i)\b2>\s*/dev/null\b', '') -replace '\b[0-9]*>&[0-9]+\b', '').Trim()
+    if ([string]::IsNullOrWhiteSpace($withoutNull)) { return $true }
+    if ($withoutNull -match $script:safeHydrationStandaloneKwRe) { return $true }
+    if ($withoutNull -match $script:safePsLoopIfHeaderRe) { return $true }
+
+    $stripped = ($withoutNull -replace '(?i)^(?:\s*(?:if|then|elif|else|do)\s+)+', '').Trim()
+    if ([string]::IsNullOrWhiteSpace($stripped)) { return $true }
+    if ($stripped -match $script:safeHydrationStandaloneKwRe) { return $true }
+    if ($stripped -match $script:safePsLoopIfHeaderRe) { return $true }
+    if (($stripped -match '[{}()<>]') -or ($stripped -match $script:unsafeCopyDestRe)) { return $false }
+    if ($stripped -match $script:safeCopyCmdRe) {
+        return (Test-ValidCopyDest -StrippedCmd $stripped -ForceWorktreeDest $true)
+    }
+    return ($stripped -match $script:safeHydrationCmdRe)
+}
+
+function Test-SafeHydrationLoopCmd {
+    param([string[]]$AllSegs)
+    foreach ($r in $AllSegs) {
+        $s = $r.Trim()
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        if ($s -match $script:safeHydrationLoopHeaderRe) { continue }
+
+        $bodyToCheck = $s
+        if ($s -match $script:safePsForeachPrefixRe) {
+            $bodyToCheck = $Matches[1].Trim()
+            if ([string]::IsNullOrWhiteSpace($bodyToCheck)) { continue }
+        }
+
+        foreach ($rawClause in ($bodyToCheck -split '[{}]')) {
+            $clause = $rawClause.Trim()
+            if ([string]::IsNullOrWhiteSpace($clause)) { continue }
+            if (-not (Test-SafeHydrationClause -RawClause $clause)) {
+                return $false
+            }
+        }
+    }
+    return $true
+}
+
+function Test-CommandSafety {
+    param([string]$CmdLine, [int]$Depth = 0)
+    if ([string]::IsNullOrWhiteSpace($CmdLine)) { return $null }
+
+    $segments = Split-CommandSegmentsRespectingQuotes -InputStr $CmdLine
+
+    foreach ($seg in $segments) {
+        $trimmed = $seg.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+
+        if (Test-GitSafeMetadataSegment -Seg $trimmed) { continue }
+
+        if ($Depth -lt 2) {
+            $inner = Get-WrappedShellPayload -Segment $trimmed
+            if (-not [string]::IsNullOrWhiteSpace($inner)) {
+                $innerBlock = Test-CommandSafety -CmdLine $inner -Depth ($Depth + 1)
+                if (-not [string]::IsNullOrWhiteSpace($innerBlock)) { return $innerBlock }
+            }
+        }
+
+        # 1. Destructive recursive forced deletion (rm -rf, rmdir /s /q, rmdir /s/q, rd /s /q, Remove-Item -Recurse -Force)
+        if ($trimmed -match $rmPrefixRe) {
+            $tokens = Get-ShellTokens -ArgsText $Matches[1]
+            $hasRecursive = $false
+            $hasForce = $false
+            foreach ($tok in $tokens) {
+                if ($tok -eq "--") { break }
+                if ($tok -cmatch '^-[fiIrRvdP]+$') {
+                    $flags = $tok.Substring(1)
+                    if ($flags -match '[rR]') { $hasRecursive = $true }
+                    if ($flags -match '[fF]') { $hasForce = $true }
+                } elseif ($tok -match '(?i)^(?:/[a-zA-Z])+$') {
+                    $lower = $tok.ToLowerInvariant()
+                    if ($lower.Contains("/s")) { $hasRecursive = $true }
+                    if ($lower.Contains("/q")) { $hasForce = $true }
+                } elseif (($tok -match '(?i)^--recursive$') -or ($tok -match '(?i)^-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?(?::\$true)?$')) {
+                    $hasRecursive = $true
+                } elseif (($tok -match '(?i)^--force$') -or ($tok -match '(?i)^-f(?:o(?:r(?:c(?:e)?)?)?)?(?::\$true)?$')) {
+                    $hasForce = $true
+                }
+                if ($hasRecursive -and $hasForce) {
+                    return "Blocked by Android AI Workflow Foundation safety hook: Executing recursive forced deletion ('rm -rf', 'rmdir /s /q', 'Remove-Item -Recurse -Force') is strictly prohibited to prevent accidental data loss."
+                }
+            }
+        }
+
+        # 2. git reset --hard (including git -C <dir> ... and quoted binaries)
+        if ($trimmed -match $gitResetHardRe) {
+            return "Blocked by Android AI Workflow Foundation safety hook: Executing 'git reset --hard' is strictly prohibited because it can permanently discard uncommitted changes. Please manage Git state cleanly or ask the user."
+        }
+
+        # 3. git clean -f (including git -C <dir> ... and quoted binaries)
+        if ($trimmed -match $gitCleanForceRe) {
+            return "Blocked by Android AI Workflow Foundation safety hook: Executing 'git clean -f' (forced untracked removal) is strictly prohibited."
+        }
+
+        # 4. Autonomous PR merge & explicit CLI credential/token extraction (flag-order agnostic)
+        $externalCliBlock = Test-BlockedExternalCliSegment -Seg $trimmed
+        if (-not [string]::IsNullOrWhiteSpace($externalCliBlock)) { return $externalCliBlock }
+
+        # 4b. Dangerous Git config persistence/execution overrides
+        $gitConfigBlock = Test-DangerousGitConfig -Seg $trimmed
+        if (-not [string]::IsNullOrWhiteSpace($gitConfigBlock)) { return $gitConfigBlock }
+
+        # 5. Destructive git push (--force, --force-with-lease, -f, --mirror, +refspec, deleting main|master|develop)
+        if ($trimmed -match $gitPushCmdRe) {
+            $pushTokens = Get-ShellTokens -ArgsText $Matches[1]
+            $afterDoubleDash = $false
+            $sawDeleteFlag = $false
+            foreach ($tok in $pushTokens) {
+                if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+                if (-not $afterDoubleDash) {
+                    if ($tok -match '(?i)^--force(?:-(?:with-lease|if-includes)(?:=.*)?)?$') {
+                        return "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push --force', '--force-with-lease', or '--force-if-includes') is strictly prohibited."
+                    }
+                    if ($tok -match '(?i)^--mirror$') {
+                        return "Blocked by Android AI Workflow Foundation safety hook: Executing 'git push --mirror' is strictly prohibited because it overwrites all remote refs."
+                    }
+                    if ($tok -cmatch '^-[a-zA-Z0-9]+$') {
+                        $flags = $tok.Substring(1)
+                        if ($flags.Contains("f")) {
+                            return "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push -f') is strictly prohibited."
+                        }
+                        if ($flags.Contains("d")) { $sawDeleteFlag = $true }
                         continue
                     }
-                    $blockReason = $secretReason
-                    break
+                    if ($tok -match '(?i)^--delete$') { $sawDeleteFlag = $true; continue }
+                    if ($tok.StartsWith("-")) { continue }
                 }
-                if ($t -match $safeCopyCmdRe) {
-                    if ($t -match $unsafeCopyDestRe) {
-                        $blockReason = $secretReason
-                        break
+                if ($tok -match '^\+\S+') {
+                    return "Blocked by Android AI Workflow Foundation safety hook: Executing force-update refspec push ('$tok') is strictly prohibited."
+                }
+                if ($tok.StartsWith(":")) {
+                    $targetRef = $tok.Substring(1) -replace '^["'']+|["'']+$', ''
+                    if ($targetRef -match $protectedRemoteBranchRe) {
+                        return "Blocked by Android AI Workflow Foundation safety hook: Deleting protected remote branch ('$tok') is strictly prohibited."
                     }
-                    continue
                 }
-                if ((-not $t.Contains("{")) -and ($t -match $safeCheckCmdRe)) {
-                    continue
-                }
-                if ($t -match $blockedSecretCmdRe) {
-                    $blockReason = $secretReason
-                    break
+                if ($sawDeleteFlag -and ($tok -match $protectedRemoteBranchRe)) {
+                    return "Blocked by Android AI Workflow Foundation safety hook: Deleting protected remote branch ('$tok') via 'git push --delete' is strictly prohibited."
                 }
             }
         }
     }
+
+    # 6. Developer Machine ($HOME / %USERPROFILE% / %APPDATA%) Credential & Shell Profile Protection (zero copy exemption)
+    foreach ($seg in $segments) {
+        $trimmed = $seg.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+        if (Test-GitSafeMetadataSegment -Seg $trimmed) { continue }
+        $normSeg = ConvertTo-CollapsedPathText -Text $trimmed
+        if ($normSeg -match $homeSensitiveRe) {
+            return "Blocked by Android AI Workflow Foundation safety hook: Accessing, copying, deleting, or modifying developer-machine (`$HOME / %USERPROFILE% / %APPDATA%) credentials or shell startup profiles is strictly prohibited."
+        }
+    }
+
+    # 7. Project Secret-Read / Exfiltration Prevention (default-deny; preserves safe local hydration)
+    if ($CmdLine -match $secretTargetRe) {
+        $unquoted = Remove-QuotedText -Text $CmdLine
+        if (($unquoted -match '(?<!\|)\|(?!\|)') -or ($CmdLine -match $secretRedirRe)) {
+            return $script:secretReason
+        }
+        foreach ($s in $segments) {
+            $t = $s.Trim()
+            if ([string]::IsNullOrWhiteSpace($t) -or -not ($t -match $secretTargetRe)) {
+                continue
+            }
+            if (Test-GitSafeMetadataSegment -Seg $t) {
+                continue
+            }
+            if ($t -match $script:psHydrationIfRe) {
+                $cond = $Matches[1].Trim()
+                $body = $Matches[2].Trim()
+                $condSafe = (-not ($cond -match '[{}()<>]')) -and ($cond -match $script:safeCheckCmdRe)
+                $bodyClean = ($body -replace '(?i)\b2>\s*/dev/null\b', '').Trim()
+                $bodyNoUnsafe = -not ($bodyClean -match '[{}()<>]')
+                $bodyIsSafeCopy = $bodyNoUnsafe -and (Test-SafeCopySeg -Raw $body)
+                $bodyIsSafeNonSecret = $bodyNoUnsafe -and (-not ($body -match $secretTargetRe)) -and ($body -match '(?i)^\s*(?:new-item|mkdir|true)\b')
+                if ($condSafe -and ($bodyIsSafeCopy -or $bodyIsSafeNonSecret)) {
+                    continue
+                }
+                return $script:secretReason
+            }
+            if (Test-SafeCopySeg -Raw $t) {
+                continue
+            }
+            if (Test-SafeCheckSeg -Raw $t) {
+                continue
+            }
+            if ((($t -match $script:safeHydrationLoopHeaderRe) -or ($t -match $script:safePsForeachPrefixRe)) -and (Test-SafeHydrationLoopCmd -AllSegs $segments)) {
+                continue
+            }
+            return $script:secretReason
+        }
+    }
+
+    return $null
 }
+
+$blockReason = Test-CommandSafety -CmdLine $command -Depth 0
 
 Write-HookResponse -Provider $provider -BlockReason $blockReason
 exit 0

@@ -6,9 +6,23 @@
 # - Alternative Choice: Native Windows alternative for environments without Node.js runtime installed.
 #   (For the primary universal multi-platform Node.js hook, see protect-harness-files.template.js).
 #
-# Prevents subagent worktrees (.worktrees/{impl,val,doc,wt}-*) from mutating protected harness, hook,
-# CI workflow, or governance files (.agents/, .claude/, .cursor/, .github/workflows/, AGENTS.md,
-# CONSTRAINTS.md) without affecting root workspace or Parallel Wave worktrees (.worktrees/<feature-id>).
+# Enforces two deterministic security layers:
+# 1. Unconditionally blocks file-edit tools (root workspace and worktrees) from mutating sensitive
+#    developer-machine ($HOME / %USERPROFILE% / %APPDATA%) credentials and shell profiles
+#    (~/.gradle/gradle.properties, ~/.gradle/init.gradle*, ~/.gradle/init.d/*, ~/.ssh/*, ~/.aws/*,
+#    ~/.config/gh/*, GitHub CLI/hosts.yml, ~/.config/gcloud/*, %APPDATA%\gcloud\*,
+#    ~/.config/configstore/firebase-tools.json, ~/.android/adbkey & keystores, ~/.git-credentials,
+#    ~/.netrc, _netrc, ~/.npmrc, ~/.pypirc, ~/.docker/config.json, ~/.kube/config,
+#    ~/.bashrc, ~/.zshrc, ~/.bash_profile, ~/.zprofile, ~/.zshenv, ~/.profile, PowerShell profiles).
+# 2. Inside subagent worktrees (.worktrees/{impl,val,doc,wt}-*), prevents mutating protected harness, hook,
+#    CI workflow, or governance files (.agents/, .claude/, .cursor/, .github/workflows/, AGENTS.md,
+#    CONSTRAINTS.md), enforces Android CLI worktree boundaries (signals/auth/skills/update, sdk install/update/remove,
+#    emulator remove/delete, profiler heapdump, and profiler/preview/screen capture outputs), blocks raw outbound
+#    network/transfer tools (curl, wget, Invoke-WebRequest/iwr, Invoke-RestMethod/irm, certutil, bitsadmin,
+#    nc/ncat/netcat/socat, scp, sftp, rsync, ftp, tftp, ssh), external cloud/secret/installer CLIs (gh, git push,
+#    git config --global/--system, firebase deploy/delete/auth:export, gcloud, aws, az, op, security, cmdkey,
+#    npx/npm install|publish/pnpm/yarn/pip/brew/winget/choco), and full environment dumps (env, printenv,
+#    Get-ChildItem Env:) without affecting root workspace or Parallel Wave worktrees (.worktrees/<feature-id>).
 $ErrorActionPreference = "Stop"
 
 function Resolve-Provider {
@@ -24,13 +38,16 @@ function Resolve-Provider {
     if ($norm.Contains("/.cursor/hooks/")) { return "cursor" }
     if ($norm.Contains("/.agents/hooks/")) { return "antigravity" }
 
-    if ($null -ne $Payload) {
+    if ($null -ne $Payload -and -not ($Payload -is [System.Array])) {
         $propNames = @($Payload.PSObject.Properties.Name)
-        if ($propNames -contains "hook_event_name" -and $Payload.hook_event_name -ceq "preToolUse") {
+        if ($propNames -contains "hook_event_name" -and ($Payload.hook_event_name -ceq "beforeShellExecution" -or $Payload.hook_event_name -ceq "preToolUse")) {
             return "cursor"
         }
-        if (($propNames -contains "command") -and -not ($propNames -contains "toolCall")) {
+        if (($propNames -contains "command") -and ($Payload.command -is [string]) -and -not ($propNames -contains "toolCall")) {
             return "cursor"
+        }
+        if (($propNames -contains "hook_event_name" -and $Payload.hook_event_name -ceq "BeforeTool") -or ($propNames -contains "toolCall")) {
+            return "antigravity"
         }
         if (($propNames -contains "hook_event_name" -and $Payload.hook_event_name -ceq "PreToolUse") -or
             ($propNames -contains "tool_name") -or
@@ -136,7 +153,8 @@ function New-WorktreeContext {
 function Find-WorktreeContext {
     param(
         [string[]]$PathSources,
-        [string]$CommandLine
+        [string]$CommandLine,
+        [bool]$HasExplicitWorkspace
     )
     foreach ($src in $PathSources) {
         if ([string]::IsNullOrWhiteSpace($src)) { continue }
@@ -147,6 +165,16 @@ function Find-WorktreeContext {
     }
     if (-not [string]::IsNullOrWhiteSpace($CommandLine)) {
         $normCmd = $CommandLine.Replace("\", "/")
+        if ($HasExplicitWorkspace) {
+            $enterRe = '(?i)^[\s({]*(?:cd|pushd|set-location|sl|push-location)\b[^\r\n;|&]*(?:["'']([^"''`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"''`]+)(?:\/[^"''`]*)?["'']|([^\s"''`(=;,]*\.worktrees\/(?:impl|val|doc|wt)-[^/\s"''`(=;,]+)(?:\/[^\s"''`(=;,]*)?)'
+            foreach ($s in ($normCmd -split '(?:;|\|\||&&|\||&|\r?\n)')) {
+                if ($s -match $enterRe) {
+                    $wt = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+                    return (New-WorktreeContext -RawWt $wt)
+                }
+            }
+            return $null
+        }
         if ($normCmd -match '(?i)["'']([^"''`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"''`]+)(?=\/|["''])') {
             return (New-WorktreeContext -RawWt $Matches[1])
         }
@@ -222,8 +250,15 @@ function Split-PipesRespectingQuotes {
         $ch = $InputStr[$i]
         if ($quote -ne [char]0) {
             [void]$cur.Append($ch)
-            $prevIsEsc = ($i -gt 0 -and $InputStr[$i - 1] -eq '\')
-            if ($ch -eq $quote -and -not $prevIsEsc) { $quote = [char]0 }
+            if ($ch -eq $quote) {
+                if ($quote -eq "'") {
+                    $quote = [char]0
+                } else {
+                    $bs = 0
+                    for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
+                    if (($bs % 2) -eq 0) { $quote = [char]0 }
+                }
+            }
             continue
         }
         if ($ch -eq '"' -or $ch -eq "'") {
@@ -294,7 +329,7 @@ function Test-SafeArtifactOutputPath {
             $collapsedTemp.StartsWith("/var/folders/") -or
             $collapsedTemp.StartsWith("c:/windows/temp/") -or
             ($collapsedTemp -match '^[a-z]:/users/[^/]+/appdata/local/temp(?:/|$)') -or
-            ($lowerRaw -match '^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|/)')) {
+            ($lowerRaw -match '^(?:\$\{?env:(?:temp|tmp)\}?|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|/)')) {
             return $true
         }
     }
@@ -304,6 +339,9 @@ function Test-SafeArtifactOutputPath {
     if (-not ($collapsed -match '(?:^|/)build/outputs(?:/|$)')) { return $false }
 
     $relFromWt = if ($null -ne $Ctx -and $Ctx.WorktreeRoot) { Get-RelativeToBase -Base $Ctx.WorktreeRoot -Target $collapsed } else { $null }
+    if ((Test-IsAbsolutePosix $collapsed) -and $null -ne $Ctx -and $Ctx.WorktreeRoot -and (Test-IsAbsolutePosix $Ctx.WorktreeRoot) -and $null -eq $relFromWt) {
+        return $false
+    }
     $checkRel = if ($null -ne $relFromWt) { $relFromWt } else { $collapsed }
     if ($checkRel -match '(?i)^(?:\./)?(?:docs|tests|scripts|\.agents|\.claude|\.cursor|\.github)/') { return $false }
 
@@ -313,18 +351,268 @@ function Test-SafeArtifactOutputPath {
     return $true
 }
 
+# Strictly linear O(n) wrapper prefix (shared by Android CLI and subagent network/remote guards)
+$script:WrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\s+)*'
+$script:NonEnvWrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|busybox|xargs)|if|then|elif|else|do)\s+)*'
+$script:SubagentWrapperPrefix = "^[\s({]*$($script:WrapperTokens)(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w.-]+\/)+)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\s+[""'``]?[\s({]*)*$($script:WrapperTokens)"
+$script:NonEnvSubagentWrapperPrefix = "^[\s({]*$($script:NonEnvWrapperTokens)(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w.-]+\/)+)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\s+[""'``]?[\s({]*)*$($script:NonEnvWrapperTokens)"
+$script:BinPathPrefix = '(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?)'
+$script:GitGlobalOpts = '(?:(?:-[Cc](?:\s+|(?=\S))(?:"[^"]*"|''[^'']*''|\S+)|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source|list-cmds)(?:=|\s+)(?:"[^"]*"|''[^'']*''|\S+)|--(?:no-pager|bare|literal-pathspecs|no-optional-locks|paginate|no-advice|no-replace-objects|no-lazy-fetch|exec-path|html-path|man-path|info-path)|-[pP])\s+)*'
+
+function Remove-PosixCommandEscapes {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return "" }
+    return ($Text -replace '(^|[\s({])\\(?=[A-Za-z])', '$1')
+}
+
+function Remove-QuotedText {
+    param([string]$Text)
+    $sb = New-Object System.Text.StringBuilder
+    $quote = [char]0
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        if ($quote -ne [char]0) {
+            if ($ch -eq $quote) {
+                if ($quote -eq "'") {
+                    $quote = [char]0
+                } else {
+                    $bs = 0
+                    for ($k = $i - 1; $k -ge 0 -and $Text[$k] -eq '\'; $k--) { $bs++ }
+                    if (($bs % 2) -eq 0) { $quote = [char]0 }
+                }
+            }
+            continue
+        }
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $quote = $ch
+            [void]$sb.Append(' ')
+        } else {
+            [void]$sb.Append($ch)
+        }
+    }
+    return $sb.ToString()
+}
+
+function Test-UnquotedOutputRedirection {
+    param([string]$Segment)
+    $unquoted = ((Remove-QuotedText -Text $Segment) -replace '(?i)\b2>\s*/dev/null\b', '') -replace '\b[0-9]*>&[0-9]+\b', ''
+    return ($unquoted -match '(?:^|[^<])(?:[0-9]*>>?)')
+}
+
+function Split-CommandSegmentsRespectingQuotes {
+    param([string]$InputStr)
+    $parts = New-Object System.Collections.Generic.List[string]
+    $cur = New-Object System.Text.StringBuilder
+    $quote = [char]0
+    for ($i = 0; $i -lt $InputStr.Length; $i++) {
+        $ch = $InputStr[$i]
+        $next = if (($i + 1) -lt $InputStr.Length) { $InputStr[$i + 1] } else { [char]0 }
+
+        if ($quote -eq "'") {
+            [void]$cur.Append($ch)
+            if ($ch -eq "'") { $quote = [char]0 }
+            continue
+        }
+        if ($quote -eq '"') {
+            if ($ch -eq '"') {
+                $bs = 0
+                for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
+                [void]$cur.Append($ch)
+                if (($bs % 2) -eq 0) { $quote = [char]0 }
+                continue
+            }
+            $bs = 0
+            for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
+            if (($bs % 2) -eq 0) {
+                if ($ch -eq '`') {
+                    $piece = $cur.ToString().Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                    [void]$cur.Clear()
+                    continue
+                }
+                if ($ch -eq '$' -and $next -eq '(') {
+                    $piece = $cur.ToString().Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                    [void]$cur.Clear()
+                    $i++
+                    continue
+                }
+            }
+            [void]$cur.Append($ch)
+            continue
+        }
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $quote = $ch
+            [void]$cur.Append($ch)
+            continue
+        }
+        if ($ch -eq ';' -or $ch -eq "`n" -or $ch -eq "`r" -or $ch -eq '`') {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            continue
+        }
+        if ($ch -eq '$' -and $next -eq '(') {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            $i++
+            continue
+        }
+        if (($ch -eq '&' -and $next -eq '&') -or ($ch -eq '|' -and $next -eq '|')) {
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            $i++
+            continue
+        }
+        if ($ch -eq '&') {
+            $prev = if ($i -gt 0) { $InputStr[$i - 1] } else { [char]0 }
+            if ($prev -ne '>' -and $next -ne '>') {
+                $piece = $cur.ToString().Trim()
+                if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                [void]$cur.Clear()
+                continue
+            }
+        }
+        [void]$cur.Append($ch)
+    }
+    $lastPiece = $cur.ToString().Trim()
+    if (-not [string]::IsNullOrWhiteSpace($lastPiece)) { $parts.Add($lastPiece) }
+    return ,$parts.ToArray()
+}
+
+function Get-ShellTokens {
+    param([string]$ArgsText)
+    $list = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($ArgsText)) { return ,$list.ToArray() }
+    $matchesCol = [regex]::Matches($ArgsText, '(?:"[^"]*"|''[^'']*''|[^\s"'']+)+')
+    foreach ($m in $matchesCol) {
+        $cleaned = ($m.Value -replace '^["''`]+|["''`]+$', '') -replace '["'']', ''
+        if (-not [string]::IsNullOrEmpty($cleaned)) { $list.Add($cleaned) }
+    }
+    return ,$list.ToArray()
+}
+
+function Get-CliPositionalTokens {
+    param([string]$ArgsText, [string]$ValueFlagRe, [int]$MaxCount = 3)
+    $tokens = Get-ShellTokens -ArgsText $ArgsText
+    $pos = New-Object System.Collections.Generic.List[string]
+    $afterDoubleDash = $false
+    for ($i = 0; $i -lt $tokens.Count -and $pos.Count -lt $MaxCount; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+        if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+            if ((-not $tok.Contains("=")) -and (-not [string]::IsNullOrEmpty($ValueFlagRe)) -and ($tok -match $ValueFlagRe)) {
+                $i++
+            }
+            continue
+        }
+        $pos.Add($tok.ToLowerInvariant())
+    }
+    return ,$pos.ToArray()
+}
+
+function Test-GitSafeMetadataSegment {
+    param([string]$RawSegment)
+    $norm = (Remove-PosixCommandEscapes -Text $RawSegment).Replace("\", "/")
+    $gitMetaRe = "(?is)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)git(?:\.exe)?[""']?\s+$($script:GitGlobalOpts)(commit|tag|log|grep)\b(.*)$"
+    if (-not ($norm -match $gitMetaRe)) { return $false }
+    if (Test-UnquotedOutputRedirection -Segment $RawSegment) { return $false }
+    $subcmd = $Matches[1].ToLowerInvariant()
+    $trailingArgs = $Matches[2]
+    $tokens = Get-ShellTokens -ArgsText $trailingArgs
+    foreach ($tok in $tokens) {
+        if (($tok -match '(?i)^--(?:no-index|untracked|no-exclude-standard)$') -or
+            ($tok -match '(?i)^--(?:file|template|pathspec-from-file|output)(?:=|$)')) {
+            return $false
+        }
+        if (($subcmd -eq "commit" -or $subcmd -eq "tag") -and ($tok -cmatch '^-[a-zA-Z]*[Ft]')) {
+            return $false
+        }
+        if (($subcmd -eq "grep") -and ($tok -cmatch '^-[a-zA-Z]*[uf]')) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Get-AllOutputFlagValues {
+    param([string]$Rest)
+    $vals = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($Rest)) { return ,$vals.ToArray() }
+    $flagMatches = [regex]::Matches($Rest, '(?i)(?:^|\s)(?:--output(?:=|\s+)|-o(?:=|\s+|(?=\S)))(?:"([^"]+)"|''([^'']+)''|([^\s;|&><]+))')
+    foreach ($m in $flagMatches) {
+        $v = if ($m.Groups[1].Success) { $m.Groups[1].Value } elseif ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[3].Value }
+        $vals.Add($v)
+    }
+    return ,$vals.ToArray()
+}
+
+function Get-WrappedShellPayload {
+    param([string]$Segment)
+    if ([string]::IsNullOrWhiteSpace($Segment)) { return $null }
+    $shellPayloadRe = "(?is)^[\s({]*$($script:WrapperTokens)(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w.-]+\/)+)?(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+|(?:eval|invoke-expression|iex)))\s+(.+)$"
+    if (-not ($Segment -match $shellPayloadRe)) { return $null }
+    $body = ($Matches[1].Trim() -replace '[)}]+$', '').Trim()
+    if ([string]::IsNullOrEmpty($body)) { return $null }
+    if ($body.StartsWith('"') -and $body.EndsWith('"') -and $body.Length -ge 2) {
+        return (($body.Substring(1, $body.Length - 2)) -replace '\\(["\\])', '$1').Trim()
+    }
+    if ($body.StartsWith("'") -and $body.EndsWith("'") -and $body.Length -ge 2) {
+        return ($body.Substring(1, $body.Length - 2)).Trim()
+    }
+    return $null
+}
+
 function Test-AndroidCliPolicy {
     param([string]$NormSeg, [string]$Cwd, [hashtable]$Ctx)
-    $androidCmdRe = '(?i)^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["'']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["'']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)(?:"[^"]*"|''[^'']*''|\S+)|-v|--verbose))*\s+(["'']?[a-z-]+["'']?)(?:\s+(.*))?$'
-    if (-not ($NormSeg -match $androidCmdRe)) {
+    $androidBaseRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)android(?:\.exe|\.cmd|\.bat)?[""']?(?:\s+(.*))?$"
+    if (-not ($NormSeg -match $androidBaseRe)) {
         return $null
     }
 
-    $subcmd = ($Matches[1] -replace '^["'']|["'']$', '').ToLowerInvariant()
-    $rest = if ($Matches.Count -gt 2 -and $null -ne $Matches[2]) { $Matches[2].Trim() } else { "" }
-    $lead = Get-LeadingTokens -InputStr $rest -MaxCount 2
-    $action1 = if ($lead.Count -ge 1) { $lead[0] } else { "" }
-    $action2 = if ($lead.Count -ge 2) { $lead[1] } else { "" }
+    $rawArgs = if ($Matches.Count -gt 1 -and $null -ne $Matches[1]) { $Matches[1].Trim() } else { "" }
+    if ([string]::IsNullOrWhiteSpace($rawArgs)) { return $null }
+
+    $rawTokens = Get-ShellTokens -ArgsText $rawArgs
+    $tokens = New-Object System.Collections.Generic.List[string]
+    foreach ($rt in $rawTokens) {
+        $ct = $rt -replace '[)}]+$', ''
+        if (-not [string]::IsNullOrEmpty($ct)) { $tokens.Add($ct) }
+    }
+    $androidValFlagRe = '(?i)^(?:--sdk|--device|-d|-s|--serial|--package|--apk|--apks|--channel|--output|-o|--screenshot|--string|--format|--firebase-app|--avd|--profile|--duration)$'
+
+    $subcmd = ""
+    $subIdx = -1
+    for ($i = 0; $i -lt $tokens.Count; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") { continue }
+        if ($tok.StartsWith("-")) {
+            if ((-not $tok.Contains("=")) -and ($tok -match $androidValFlagRe)) { $i++ }
+            continue
+        }
+        if ($tok -match '^[a-zA-Z][a-zA-Z0-9-]*$') {
+            $subcmd = $tok.ToLowerInvariant()
+            $subIdx = $i
+            break
+        }
+    }
+    if ([string]::IsNullOrEmpty($subcmd)) { return $null }
+
+    $actions = New-Object System.Collections.Generic.List[string]
+    for ($i = $subIdx + 1; $i -lt $tokens.Count -and $actions.Count -lt 2; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") { continue }
+        if ($tok.StartsWith("-")) {
+            if ((-not $tok.Contains("=")) -and ($tok -match $androidValFlagRe)) { $i++ }
+            continue
+        }
+        $actions.Add($tok.ToLowerInvariant())
+    }
+    $action1 = if ($actions.Count -ge 1) { $actions[0] } else { "" }
+    $action2 = if ($actions.Count -ge 2) { $actions[1] } else { "" }
+    $rest = $rawArgs
 
     if ($subcmd -eq "signals" -or $subcmd -eq "auth") {
         return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'android $subcmd'. Production Crashlytics telemetry and Google authentication are reserved for the main agent in the root workspace."
@@ -334,7 +622,29 @@ function Test-AndroidCliPolicy {
         return $null
     }
 
-    $outputFlagRe = '(?i)(?:^|\s)(?:--output|-o)(?:=|\s+)(?:"([^"]+)"|''([^'']+)''|([^\s;|&><]+))'
+    if ($subcmd -eq "skills" -or $subcmd -eq "update") {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'android $subcmd'. Skill management and global Android CLI updates are reserved for the main agent in the root workspace."
+    }
+
+    if ($subcmd -eq "sdk" -and ($action1 -match '^(?:install|update|remove|uninstall)$')) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not mutate global Android SDK packages via 'android sdk $action1'."
+    }
+
+    if ($subcmd -eq "emulator" -and ($action1 -match '^(?:remove|delete)$')) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not delete developer AVDs via 'android emulator $action1'."
+    }
+
+    if ($subcmd -eq "screen" -and $action1 -eq "capture") {
+        $outVals = Get-AllOutputFlagValues -Rest $rest
+        $hasUnsafe = ($outVals.Count -eq 0)
+        foreach ($ov in $outVals) {
+            if (-not (Test-SafeArtifactOutputPath -RawOut $ov -Cwd $Cwd -Ctx $Ctx)) { $hasUnsafe = $true; break }
+        }
+        if ($hasUnsafe) {
+            return "Blocked by Android AI Workflow Foundation harness protection hook: 'android screen capture' in subagent worktrees must specify '-o' / '--output' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
+        }
+        return $null
+    }
 
     if ($subcmd -eq "profiler") {
         if ($action1 -eq "heapdump") {
@@ -343,11 +653,12 @@ function Test-AndroidCliPolicy {
         $isLeakStart = ($action1 -eq "leakcanary" -and $action2 -eq "start")
         $isTraceCapture = ($action1 -eq "systemtrace" -and $action2 -ne "prepare")
         if ($isLeakStart -or $isTraceCapture) {
-            $outVal = ""
-            if ($rest -match $outputFlagRe) {
-                $outVal = if ($Matches[1]) { $Matches[1] } elseif ($Matches[2]) { $Matches[2] } else { $Matches[3] }
+            $outVals = Get-AllOutputFlagValues -Rest $rest
+            $hasUnsafe = ($outVals.Count -eq 0)
+            foreach ($ov in $outVals) {
+                if (-not (Test-SafeArtifactOutputPath -RawOut $ov -Cwd $Cwd -Ctx $Ctx)) { $hasUnsafe = $true; break }
             }
-            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal -Cwd $Cwd -Ctx $Ctx)) {
+            if ($hasUnsafe) {
                 return "Blocked by Android AI Workflow Foundation harness protection hook: 'android profiler' captures in subagent worktrees must specify '--output' / '-o' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
             }
         }
@@ -355,9 +666,9 @@ function Test-AndroidCliPolicy {
     }
 
     if ($subcmd -eq "preview" -and $action1 -eq "render") {
-        if ($rest -match $outputFlagRe) {
-            $outVal = if ($Matches[1]) { $Matches[1] } elseif ($Matches[2]) { $Matches[2] } else { $Matches[3] }
-            if (-not (Test-SafeArtifactOutputPath -RawOut $outVal -Cwd $Cwd -Ctx $Ctx)) {
+        $outVals = Get-AllOutputFlagValues -Rest $rest
+        foreach ($ov in $outVals) {
+            if (-not (Test-SafeArtifactOutputPath -RawOut $ov -Cwd $Cwd -Ctx $Ctx)) {
                 return "Blocked by Android AI Workflow Foundation harness protection hook: 'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
             }
         }
@@ -376,6 +687,19 @@ function Get-NestedProp {
     return $null
 }
 
+function Get-StringArrayProp {
+    param($Obj, [string]$Name)
+    $val = Get-NestedProp $Obj $Name
+    $out = @()
+    if ($null -eq $val) { return ,$out }
+    foreach ($item in @($val)) {
+        if ($item -is [string] -and -not [string]::IsNullOrWhiteSpace($item)) {
+            $out += $item
+        }
+    }
+    return ,$out
+}
+
 $rawInput = [Console]::In.ReadToEnd()
 if ([string]::IsNullOrWhiteSpace($rawInput)) {
     $provider = Resolve-Provider -ScriptPath $PSCommandPath -Payload $null
@@ -386,7 +710,7 @@ if ([string]::IsNullOrWhiteSpace($rawInput)) {
 $payload = $null
 try {
     $payload = ConvertFrom-Json $rawInput
-    if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType]) {
+    if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType] -or $payload -is [System.Array]) {
         throw "Hook payload must be a JSON object."
     }
 } catch {
@@ -406,6 +730,11 @@ $toolInput = Get-NestedProp $payload "tool_input"
 $toolCall = Get-NestedProp $payload "toolCall"
 $toolCallArgs = Get-NestedProp $toolCall "args"
 
+$workspaceArrayPaths = @()
+$workspaceArrayPaths += (Get-StringArrayProp $payload "workspacePaths")
+$workspaceArrayPaths += (Get-StringArrayProp $payload "workspace_roots")
+$workspaceArrayPaths += (Get-StringArrayProp $payload "workspaceRoots")
+
 $cwdCandidates = @(
     (Get-NestedProp $payload "cwd"),
     (Get-NestedProp $payload "workspace_root"),
@@ -416,6 +745,9 @@ $cwdCandidates = @(
 $cwd = ""
 foreach ($c in $cwdCandidates) {
     if ($c -is [string] -and -not [string]::IsNullOrWhiteSpace($c)) { $cwd = $c; break }
+}
+if ([string]::IsNullOrWhiteSpace($cwd) -and $workspaceArrayPaths.Count -gt 0) {
+    $cwd = $workspaceArrayPaths[0]
 }
 
 $rawTargets = @(
@@ -446,8 +778,164 @@ foreach ($c in $cmdCandidates) {
     if ($c -is [string] -and -not [string]::IsNullOrWhiteSpace($c)) { $commandLine = $c; break }
 }
 
-$pathSources = @($cwd) + $targetPaths
-$ctx = Find-WorktreeContext -PathSources $pathSources -CommandLine $commandLine
+function Test-SensitiveHostFilePath {
+    param([string]$RawPath, [string]$Cwd)
+    if ([string]::IsNullOrWhiteSpace($RawPath)) { return $false }
+    $slashRaw = $RawPath.Replace("\", "/").Trim().TrimEnd("/")
+    if ([string]::IsNullOrWhiteSpace($slashRaw)) { return $false }
+
+    $homeRootPrefix = '(?:~|\$home|\$\{home\}|\$\{?env:home\}?|%userprofile%|\$\{?env:userprofile\}?|%appdata%|\$\{?env:appdata\}?|/root|/users/[^"''`/]+|/home/[^"''`/]+|[a-z]:/users/[^"''`/]+)'
+    $hostFileParts = @(
+        '(?:^|/)\.gradle/(?:gradle\.properties|init\.gradle(?:\.kts)?)$',
+        '(?:^|/)\.gradle/init\.d(?:/|$)',
+        '(?:^|/)\.ssh(?:/|$)',
+        '(?:^|/)(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)$',
+        '(?:^|/)\.aws(?:/|$)',
+        '(?:^|/)\.config/(?:gh|gcloud)(?:/|$)',
+        '(?:^|/)\.config/configstore/firebase-tools\.json$',
+        '(?:^|/)\.config/git/config$',
+        '(?:^|/)(?:%appdata%|\$\{?env:appdata\}?|appdata/roaming)/gcloud(?:/|$)',
+        '(?:^|/)github\s+cli/hosts\.yml$',
+        '(?:^|/)\.android/(?:adbkey|[^/]+\.(?:jks|keystore|p12|pfx))$',
+        '(?:^|/)(?:\.gitconfig|\.git-credentials|\.netrc|_netrc|\.pypirc|\.docker/config\.json|\.kube/config)$',
+        "^$homeRootPrefix/\.npmrc$",
+        '(?:^|/)(?:\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.zshenv|\.profile)$',
+        '(?:^|/)(?:microsoft\.powershell_profile\.ps1|(?:windows)?powershell/profile\.ps1)$',
+        '^\$(?:\{profile\}|profile(?:\.[a-z0-9_]+)?)$'
+    )
+    $hostFileRe = "(?i)" + ([string]::Join("|", $hostFileParts))
+
+    $candidates = @($slashRaw, (Normalize-PosixPath $slashRaw).TrimEnd("/"))
+    if (-not [string]::IsNullOrWhiteSpace($Cwd) -and
+        -not (Test-IsAbsolutePosix $slashRaw) -and
+        -not ($slashRaw -match '(?i)^(?:~|\$home|\$\{home\}|\$\{?env:(?:home|userprofile|appdata)\}?|%userprofile%|%appdata%|\$profile|\$\{profile\})')) {
+        $joined = (Normalize-PosixPath ("$(Normalize-PosixPath $Cwd)/$slashRaw")).TrimEnd("/")
+        $candidates += $joined
+    }
+
+    foreach ($cand in $candidates) {
+        if ($cand -match $hostFileRe) { return $true }
+    }
+    return $false
+}
+
+function Test-FullEnvDumpCommand {
+    param([string]$PipedCmd)
+    $psEnvDumpRe = "(?i)$($script:NonEnvSubagentWrapperPrefix)(?:get-childitem|gci|ls|dir|get-item|gi)(?:\.exe)?\s+(?:(?:-path|-literalpath)\s+)?[""']?env:(?:[/\\]?\*|[/\\])?[""']?(?=$|[\s""'``()}])"
+    if ($PipedCmd -match $psEnvDumpRe) {
+        return $true
+    }
+
+    $envCmdRe = "(?i)$($script:NonEnvSubagentWrapperPrefix)$($script:BinPathPrefix)(env|printenv)(?:\.exe)?[""']?(?:\s+(.*))?$"
+    if (-not ($PipedCmd -match $envCmdRe)) {
+        return $false
+    }
+
+    $bin = $Matches[1].ToLowerInvariant()
+    $rawArgs = if ($Matches.Count -gt 2 -and $null -ne $Matches[2]) { ($Matches[2] -replace '[""'')}\s]+$', '').Trim() } else { "" }
+    if ([string]::IsNullOrWhiteSpace($rawArgs)) {
+        return $true
+    }
+
+    $tokens = Get-ShellTokens -ArgsText $rawArgs
+
+    if ($bin -eq "printenv") {
+        $afterDoubleDash = $false
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            $tok = $tokens[$i]
+            if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+            if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) { continue }
+            if ($tok -match '^[0-9]*(?:>>?|<)$') { $i++; continue }
+            if ($tok -match '^[0-9]*(?:>>?|<)') { continue }
+            return $false
+        }
+        return $true
+    }
+
+    $afterDoubleDash = $false
+    for ($i = 0; $i -lt $tokens.Count; $i++) {
+        $tok = $tokens[$i]
+        if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+        if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+            if ($tok -match '(?i)^(?:-u|--unset|-C|--chdir|-S|--split-string)$') { $i++ }
+            continue
+        }
+        if ((-not $afterDoubleDash) -and ($tok -match '^[A-Za-z_][A-Za-z0-9_]*=')) { continue }
+        if ($tok -match '^[0-9]*(?:>>?|<)$') { $i++; continue }
+        if ($tok -match '^[0-9]*(?:>>?|<)') { continue }
+        return $false
+    }
+    return $true
+}
+
+function Test-SubagentNetworkAndRemotePolicy {
+    param([string]$PipedCmd)
+    $netRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)(curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|certutil|bitsadmin|nc|ncat|netcat|socat|scp|sftp|rsync|ftp|tftp|ssh)(?:\.exe)?[""']?(?=$|[\s""'``()])"
+    if ($PipedCmd -match $netRe) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run outbound network/transfer command '$($Matches[1])'."
+    }
+
+    $cloudRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)(gcloud|aws|az|op|security|cmdkey)(?:\.exe|\.cmd|\.bat)?[""']?(?=$|[\s""'``()])"
+    if ($PipedCmd -match $cloudRe) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run cloud or OS secret-manager CLI '$($Matches[1])'."
+    }
+
+    $firebaseCmdRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)firebase(?:-tools)?(?:\.exe|\.cmd|\.bat)?[""']?(?:\s+(.*))?$"
+    if ($PipedCmd -match $firebaseCmdRe) {
+        $argsPart = if ($Matches.Count -gt 1 -and $null -ne $Matches[1]) { $Matches[1] } else { "" }
+        $pos = Get-CliPositionalTokens -ArgsText $argsPart -ValueFlagRe '(?i)^(?:-P|--project|--config|--token|--account|--only|--except|-m|--message)$' -MaxCount 2
+        if ($pos.Count -ge 1 -and ($pos[0] -match '(?i)^(?:deploy|firestore:delete|database:remove|functions:delete|hosting:disable|auth:export|login|logout|apps:sdkconfig)$')) {
+            return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run remote or destructive Firebase CLI operations."
+        }
+    }
+
+    $pkgInstallerRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)(npx|pnpm|yarn|pip|pip3|brew|winget|choco)(?:\.exe|\.cmd|\.bat)?[""']?(?=$|[\s""'``()])"
+    if ($PipedCmd -match $pkgInstallerRe) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run external package installer or remote runner '$($Matches[1])'."
+    }
+
+    $npmCmdRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)npm(?:\.exe|\.cmd|\.bat)?[""']?(?:\s+(.*))?$"
+    if ($PipedCmd -match $npmCmdRe) {
+        $argsPart = if ($Matches.Count -gt 1 -and $null -ne $Matches[1]) { $Matches[1] } else { "" }
+        $pos = Get-CliPositionalTokens -ArgsText $argsPart -ValueFlagRe '(?i)^(?:--prefix|-C|--registry|--loglevel|--cache|--userconfig|--globalconfig|--workspace|-w)$' -MaxCount 2
+        if ($pos.Count -ge 1 -and ($pos[0] -match '(?i)^(?:install|i|ci|add|publish|exec|x|update|up|upgrade|uninstall|rm|remove|login|adduser|token)$')) {
+            return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run mutating or remote 'npm' commands."
+        }
+    }
+
+    $ghRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)gh(?:\.exe)?[""']?(?=$|[\s""'``()])"
+    if ($PipedCmd -match $ghRe) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run GitHub CLI ('gh')."
+    }
+
+    $gitPushRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)git(?:\.exe)?[""']?\s+$($script:GitGlobalOpts)push(?=$|[\s""'``()])"
+    if ($PipedCmd -match $gitPushRe) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'git push'."
+    }
+
+    $gitGlobalCfgRe = "(?i)$($script:SubagentWrapperPrefix)$($script:BinPathPrefix)git(?:\.exe)?[""']?\s+$($script:GitGlobalOpts)config\b[^;|&`n]*(?:--global|--system|(?:--file|-f)(?:=|\s+)[^\s;|&]*(?:\.gitconfig|\.config/git/config))(?=$|[\s""'``()])"
+    if ($PipedCmd -match $gitGlobalCfgRe) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not modify global or system Git configuration ('git config --global/--system')."
+    }
+
+    if (Test-FullEnvDumpCommand -PipedCmd $PipedCmd) {
+        return "Blocked by Android AI Workflow Foundation harness protection hook: Dumping the entire process environment ('env', 'printenv', 'Get-ChildItem Env:') inside subagent worktrees is prohibited to prevent leaking exported shell tokens."
+    }
+
+    return $null
+}
+
+# Unconditional host protection: never allow file-edit tools to mutate $HOME credentials or shell profiles
+foreach ($tp in $targetPaths) {
+    if (Test-SensitiveHostFilePath -RawPath $tp -Cwd $cwd) {
+        Write-HookResponse -Provider $provider -BlockReason "Blocked by Android AI Workflow Foundation harness protection hook: Modifying developer-machine credential or shell startup file '$tp' via AI file-edit tools is strictly prohibited."
+        exit 0
+    }
+}
+
+$hasExplicitWorkspace = (-not [string]::IsNullOrWhiteSpace($cwd)) -or ($workspaceArrayPaths.Count -gt 0)
+$pathSources = @($cwd) + $workspaceArrayPaths + $targetPaths
+$ctx = Find-WorktreeContext -PathSources $pathSources -CommandLine $commandLine -HasExplicitWorkspace $hasExplicitWorkspace
 
 if ($null -eq $ctx) {
     Write-HookResponse -Provider $provider -BlockReason $null
@@ -458,38 +946,52 @@ $blockReason = $null
 
 foreach ($tp in $targetPaths) {
     if (Test-ProtectedTargetPath -RawPath $tp -Cwd $cwd -Ctx $ctx) {
-        $blockReason = "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc}-*) must not modify protected harness file '$tp'."
+        $blockReason = "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not modify protected harness file '$tp'."
         break
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhiteSpace($commandLine)) {
+function Test-ProtectedCommand {
+    param([string]$CmdLine, [string]$Cwd, [hashtable]$Ctx, [int]$Depth = 0)
+    if ([string]::IsNullOrWhiteSpace($CmdLine)) { return $null }
+
     $protectedTextRe = '(?i)(?:^|[\s"''`(=<>:,;{/])(?:\.\.\/)*(?:(?:\.agents|\.claude|\.cursor|\.github\/workflows)(?:\/|$|[\s"''`);,|&><}])|(?:agents\.md|constraints\.md)(?=$|[\s"''`);,|&><}]))'
     $safeHelperRe = '(?i)^\s*(?:["''](?:(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?node(?:\.exe)?["'']|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?)\s+(?:["''](?:[^"''`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["'']|(?:[^\s"''`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$'
-    $mutatingVerbs = 'tee|rm|mv|cp|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|sc|ac|ri|mi|ni|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh'
-    $mutatingCmdRe = "(?i)(?:^|[|({]\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:[""'](?:\\|(?:\/[^""'``/]+)+\/|[A-Za-z]:\/(?:[^""'``/]+\/)+)?(?:$mutatingVerbs)(?:\.exe)?[""']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?(?:$mutatingVerbs)(?:\.exe)?)(?=$|[\s""'``(/])"
-    $inplaceEditRe = '(?i)(?:^|[|({]\s*)(?:(?:sudo|command|env)\s+)*(?:sed|perl)(?:\.exe)?(?:\s+.*?)?\s+-[a-zA-Z]*i'
-    $gitMutateRe = '(?i)\bgit(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+(?:=\S+)?))*\s+(?:apply\b|restore\b|rm\b|mv\b|checkout\s+(?:[^\s;|&]+\s+)?--(?=\s|$))'
+    $mutatingVerbs = 'tee|rm|mv|cp|copy|xcopy|robocopy|move|ren|rename|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|set-item|sc|ac|ri|mi|ni|cpi|clc|rni|si|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh'
+    $mutatingCmdRe = "(?i)(?:^|[|({]\s*)$($script:WrapperTokens)$($script:BinPathPrefix)(?:$mutatingVerbs)(?:\.exe)?[""']?(?=$|[\s""'``()])"
+    $inplaceEditRe = "(?i)(?:^|[|({]\s*)$($script:WrapperTokens)$($script:BinPathPrefix)(?:sed|perl)(?:\.exe)?[""']?(?:\s+.*?)?\s+(?:-[a-zA-Z]*i|--in-place(?:=|\b))"
+    $gitMutateRe = "(?i)(?:^|[|({]\s*)$($script:WrapperTokens)$($script:BinPathPrefix)git(?:\.exe)?[""']?\s+$($script:GitGlobalOpts)(?:apply|restore|rm|mv|reset|checkout)\b"
 
-    $segments = $commandLine -split '(?:;|\|\||&&|(?<!>)&(?!>)|\r?\n)'
+    $segments = Split-CommandSegmentsRespectingQuotes -InputStr $CmdLine
     foreach ($rawSeg in $segments) {
         $seg = $rawSeg.Trim()
         if ([string]::IsNullOrWhiteSpace($seg)) { continue }
-        $normSeg = $seg.Replace("\", "/")
 
-        foreach ($pipedCmd in (Split-PipesRespectingQuotes -InputStr $normSeg)) {
-            $androidCliBlock = Test-AndroidCliPolicy -NormSeg $pipedCmd -Cwd $cwd -Ctx $ctx
-            if (-not [string]::IsNullOrWhiteSpace($androidCliBlock)) {
-                $blockReason = $androidCliBlock
-                break
+        # Split pipes on RAW segment BEFORE normalizing backslashes so escaped quotes (\") stay intact
+        $rawPipedList = Split-PipesRespectingQuotes -InputStr $seg
+        foreach ($rawPipedCmd in $rawPipedList) {
+            if (Test-GitSafeMetadataSegment -RawSegment $rawPipedCmd) { continue }
+            $pipedCmd = (Remove-PosixCommandEscapes -Text $rawPipedCmd).Replace("\", "/")
+            if ($Depth -lt 2) {
+                $innerPayload = Get-WrappedShellPayload -Segment $pipedCmd
+                if (-not [string]::IsNullOrWhiteSpace($innerPayload)) {
+                    $innerBlock = Test-ProtectedCommand -CmdLine $innerPayload -Cwd $Cwd -Ctx $Ctx -Depth ($Depth + 1)
+                    if (-not [string]::IsNullOrWhiteSpace($innerBlock)) { return $innerBlock }
+                }
             }
+            $androidCliBlock = Test-AndroidCliPolicy -NormSeg $pipedCmd -Cwd $Cwd -Ctx $Ctx
+            if (-not [string]::IsNullOrWhiteSpace($androidCliBlock)) { return $androidCliBlock }
+            $netOrRemoteBlock = Test-SubagentNetworkAndRemotePolicy -PipedCmd $pipedCmd
+            if (-not [string]::IsNullOrWhiteSpace($netOrRemoteBlock)) { return $netOrRemoteBlock }
         }
-        if (-not [string]::IsNullOrWhiteSpace($blockReason)) { break }
 
+        if ($rawPipedList.Count -eq 1 -and (Test-GitSafeMetadataSegment -RawSegment $seg)) { continue }
+
+        $normSeg = (Remove-PosixCommandEscapes -Text $seg).Replace("\", "/")
         $refsProtected = ($normSeg -match $protectedTextRe)
         if (-not $refsProtected) {
             foreach ($tok in ($normSeg -split '[\s"''`(=<>:,;{}]+')) {
-                if (Test-ProtectedTargetPath -RawPath $tok -Cwd $cwd -Ctx $ctx) {
+                if (Test-ProtectedTargetPath -RawPath $tok -Cwd $Cwd -Ctx $Ctx) {
                     $refsProtected = $true
                     break
                 }
@@ -497,16 +999,15 @@ if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhite
         }
         if (-not $refsProtected) { continue }
 
-        $withoutNullRedir = $normSeg -replace '(?i)\b2>\s*/dev/null\b', ''
-        $hasRedir = ($withoutNullRedir -match '(?:^|[^<])(?:[0-9]*>>?)')
-        $hasSinglePipe = ($normSeg -match '(?<!\|)\|(?!\|)')
+        $hasRedir = Test-UnquotedOutputRedirection -Segment $seg
+        $hasSinglePipe = ($rawPipedList.Count -gt 1)
 
         if ((-not $hasRedir) -and (-not $hasSinglePipe) -and ($normSeg -match $safeHelperRe)) {
             $trailing = $Matches[1].Trim()
             $trailingRefsProtected = ($trailing -match $protectedTextRe)
             if (-not $trailingRefsProtected) {
                 foreach ($tok in ($trailing -split '[\s"''`(=<>:,;{}]+')) {
-                    if (Test-ProtectedTargetPath -RawPath $tok -Cwd $cwd -Ctx $ctx) {
+                    if (Test-ProtectedTargetPath -RawPath $tok -Cwd $Cwd -Ctx $Ctx) {
                         $trailingRefsProtected = $true
                         break
                     }
@@ -518,10 +1019,15 @@ if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhite
         }
 
         if ($hasRedir -or ($normSeg -match $mutatingCmdRe) -or ($normSeg -match $inplaceEditRe) -or ($normSeg -match $gitMutateRe)) {
-            $blockReason = "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc}-*) must not mutate protected governance, hook, or CI workflow files."
-            break
+            return "Blocked by Android AI Workflow Foundation harness protection hook: Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not mutate protected governance, hook, or CI workflow files."
         }
     }
+
+    return $null
+}
+
+if ([string]::IsNullOrWhiteSpace($blockReason) -and -not [string]::IsNullOrWhiteSpace($commandLine)) {
+    $blockReason = Test-ProtectedCommand -CmdLine $commandLine -Cwd $cwd -Ctx $ctx -Depth 0
 }
 
 Write-HookResponse -Provider $provider -BlockReason $blockReason

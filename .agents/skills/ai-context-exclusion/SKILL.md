@@ -3,7 +3,7 @@ name: ai-context-exclusion
 description: Provider-agnostic AI context exclusion governance across Gemini, Cursor, and Claude Code. Translates semantic exclusion rules between provider formats (.aiexclude, .cursorignore, .claude/settings.json).
 metadata:
   author: Albert Martorell Garcia
-  version: 1.2.0
+  version: 1.3.0
   keywords:
   - context-exclusion
   - aiexclude
@@ -64,8 +64,9 @@ When converting or synchronizing exclusion rules between providers, translate th
 
 ### Non-Negotiable Safety & Non-Interference Constraints
 * **NEVER exclude `.worktrees/**`** in `.aiexclude`, `.cursorignore`, or `.claude/settings.json`. Subagents (`workflow-implementer`, `workflow-validator`) execute inside `.worktrees/*` and require full AI tool readability there; `.worktrees/` belongs strictly in `.gitignore`.
-* **Preserve safe templates**: `.env.example`, `.env.sample`, and `.env.template` MUST remain readable across all providers.
+* **Preserve safe templates & project Gradle config**: `.env.example`, `.env.sample`, `.env.template`, and project-root `gradle.properties` MUST remain readable across all providers (only developer-home `~/.gradle/gradle.properties` is protected).
 * **Keep opt-in patterns commented out by default**: Do NOT activate `**/google-services.json` or broad filename globs (`**/*token*`, `**/*password*`, `**/*api-key*`) in the baseline, as they can break Firebase Gradle inspection or hide Kotlin source files like `TokenRepository.kt`.
+* **Provider Scope Difference (`$HOME` & `Edit`/`Bash` Deny Rules)**: `.aiexclude` and `.cursorignore` are workspace-relative gitignore files, so they cannot reference `~/.ssh/**` or `~/.gradle/gradle.properties` outside the repository. On **Claude Code**, `.claude/settings.json` adds verified native `Read(~/.ssh/**)`, `Read(~/.gradle/gradle.properties)`, `Read(~/.aws/**)`, `Read(~/.config/gh/**)`, shell-profile `Read`/`Edit` rules (note: Claude Code's `Edit(path)` governs file-write tools; never emit invalid `Write(path)`), and redundant `Bash(...)` denies as defense in depth. Across **all three providers** (including Antigravity and Cursor), `agent-safety-hooks` (`block-rm-rf.js` + `protect-harness-files.js`) enforces cross-platform `$HOME` / `%USERPROFILE%` credential and shell-profile protection deterministically.
 
 ### 1. Gitignore Style (`.aiexclude` ↔ `.cursorignore`)
 Since both `.aiexclude` and `.cursorignore` use standard Gitignore-style matching, rules can be synchronized directly line-by-line while preserving comment blocks and negation rules (`!.env.example`, `!.env.sample`, `!.env.template`).
@@ -74,7 +75,7 @@ Since both `.aiexclude` and `.cursorignore` use standard Gitignore-style matchin
 Convert Gitignore entries into recursive `Read(...)` strings inside the `permissions.deny` array:
 
 * `local.properties` → `"Read(**/local.properties)"`
-* `.env`, `.env.*` + `!.env.{example,sample,template}` → expand to explicit environment entries (`"Read(**/.env)"`, `"Read(**/.env.local)"`, `"Read(**/.env.development)"`, `"Read(**/.env.staging)"`, `"Read(**/.env.production)"`, `"Read(**/.env.*.local)"`). **NEVER** emit `"Read(**/.env.*)"`, because Claude Code `permissions.deny` does not support `!` negation rules and would block `.env.example`.
+* `.env`, `.env.*` + `!.env.{example,sample,template}` → expand to explicit environment entries (`"Read(**/.env)"`, `"Read(**/.env.local)"`, `"Read(**/.env.dev)"`, `"Read(**/.env.development)"`, `"Read(**/.env.staging)"`, `"Read(**/.env.prod)"`, `"Read(**/.env.production)"`, `"Read(**/.env.test)"`, `"Read(**/.env.*.local)"`). **NEVER** emit `"Read(**/.env.*)"`, because Claude Code `permissions.deny` does not support `!` negation rules and would block `.env.example`.
 * `keystore.properties` → `"Read(**/keystore.properties)"`
 * `**/*.jks`, `**/*.keystore`, `**/*.p12`, `**/*.pfx` → `"Read(**/*.jks)"`, `"Read(**/*.keystore)"`, `"Read(**/*.p12)"`, `"Read(**/*.pfx)"`
 * `**/service-account*.json` → `"Read(**/service-account*.json)"`
@@ -91,7 +92,7 @@ When writing to `.claude/settings.json`:
 4. Format the JSON cleanly with 2-space indentation.
 
 ### 3. Claude Code (`.claude/settings.json`) → Gitignore Style (`.aiexclude` / `.cursorignore`)
-Extract `Read(...)` strings from `permissions.deny` and map back to Gitignore patterns:
+Extract workspace-relative `Read(...)` strings from `permissions.deny` and map back to Gitignore patterns (omit Claude-specific `Read(~/...)`, `Edit(...)`, and `Bash(...)` rules because gitignore-style files are workspace-scoped and those controls are enforced by `agent-safety-hooks` on Antigravity and Cursor):
 
 * `"Read(**/local.properties)"` → `local.properties`
 * Explicit `Read(**/.env)` + `Read(**/.env.local)` / `development` / `staging` / `production` / `*.local` → `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `!.env.template`

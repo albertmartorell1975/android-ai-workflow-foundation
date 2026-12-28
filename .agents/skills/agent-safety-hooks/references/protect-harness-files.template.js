@@ -6,18 +6,35 @@
  * PURPOSE & PLATFORM COMPATIBILITY:
  * - Language: Node.js (JavaScript). Universal multi-platform implementation (macOS, Linux, Windows).
  * - Target Providers: Claude Code, Gemini / Antigravity, Cursor.
- * - Single Responsibility: Prevents subagent worktrees (.worktrees/{impl,val,doc,wt}-*) from mutating
- *   Foundation harness, hook, CI workflow, or governance files (.agents/, .claude/, .cursor/,
- *   .github/workflows/, AGENTS.md, CONSTRAINTS.md) via file-edit tools or shell commands, including
- *   parent-repo path traversal escapes (e.g., ../../AGENTS.md).
+ * - Single Responsibility:
+ *   1. Unconditionally blocks file-edit tools (root workspace and worktrees) from mutating sensitive
+ *      developer-machine ($HOME / %USERPROFILE% / %APPDATA%) credentials and shell profiles
+ *      (~/.gradle/gradle.properties, ~/.gradle/init.gradle*, ~/.gradle/init.d/*, ~/.ssh/*, ~/.aws/*,
+ *      ~/.config/gh/*, GitHub CLI/hosts.yml, ~/.config/gcloud/*, %APPDATA%\gcloud\*,
+ *      ~/.config/configstore/firebase-tools.json, ~/.android/adbkey & keystores, ~/.git-credentials,
+ *      ~/.netrc, _netrc, ~/.npmrc, ~/.pypirc, ~/.docker/config.json, ~/.kube/config,
+ *      ~/.bashrc, ~/.zshrc, ~/.bash_profile, ~/.zprofile, ~/.zshenv, ~/.profile, PowerShell profiles).
+ *   2. Inside subagent worktrees (.worktrees/{impl,val,doc,wt}-*), prevents mutating Foundation harness,
+ *      hook, CI workflow, or governance files (.agents/, .claude/, .cursor/, .github/workflows/, AGENTS.md,
+ *      CONSTRAINTS.md) via file-edit tools or shell commands (including ../../ escapes), enforces Android CLI
+ *      worktree boundaries (signals/auth/skills/update, sdk install/update/remove, emulator remove/delete,
+ *      profiler heapdump, and profiler/preview/screen capture outputs outside git-ignored build/outputs/ or OS temp),
+ *      and blocks raw outbound network/transfer tools (curl, wget, Invoke-WebRequest/iwr, Invoke-RestMethod/irm,
+ *      certutil, bitsadmin, nc/ncat/netcat/socat, scp, sftp, rsync, ftp, tftp, ssh), remote publishing & external
+ *      CLIs (gh, git push, git config --global/--system, firebase deploy/delete/auth:export, gcloud, aws, az, op,
+ *      security, cmdkey, npx/npm install|publish/pnpm/yarn/pip/brew/winget/choco), and full environment dumps
+ *      (bare env, bare printenv, Get-ChildItem Env:).
  *
  * GUARANTEED NON-INTERFERENCE:
- * - Never relies on process.cwd() (reads payload cwd, file paths, and commandLine only).
- * - Always allows root repository edits and Parallel Wave orchestrator worktrees (.worktrees/<feature-id>).
+ * - Never relies on process.cwd() (reads payload cwd, workspacePaths/workspace_roots, file paths, and commandLine).
+ * - Always allows root repository edits (including AGENTS.md, gradle.properties, .agents/) and Parallel Wave
+ *   orchestrator worktrees (.worktrees/<feature-id>), as well as Root Orchestrator cleanup/publish commands
+ *   mentioning `.worktrees/impl-*` (e.g. `git worktree remove .worktrees/impl-auth --force && git push ...`).
  * - Always allows non-protected files inside subagent worktrees (PROGRESS.md, feature_list.json,
- *   docs/features/**, Kotlin/Gradle/test files).
+ *   docs/features/**, Kotlin/Gradle/test files) and local git/Gradle/Android CLI verification.
  * - Allows read-only execution of Foundation helper scripts (node .agents/skills/<skill>/scripts/<name>.mjs).
- * - Fail-closed on malformed JSON payloads (exit 2 + stderr + deny JSON on Claude/Cursor; exit 0 + stderr + deny JSON on Antigravity).
+ * - Fail-closed on malformed JSON or non-object/array payloads (exit 2 + stderr + deny JSON on Claude/Cursor;
+ *   exit 0 + stderr + deny JSON on Antigravity).
  *
  * Materialized into the target project's hook directory:
  * - Claude Code: .claude/hooks/protect-harness-files.js
@@ -32,31 +49,145 @@ const path = require("path");
 const PROTECTED_PATH_TEXT_RE =
   /(?:^|[\s"'`(=<>:,;{/])(?:\.\.\/)*(?:(?:\.agents|\.claude|\.cursor|\.github\/workflows)(?:\/|$|[\s"'`);,|&><}])|(?:agents\.md|constraints\.md)(?=$|[\s"'`);,|&><}]))/i;
 
+const HOME_ROOT_PREFIX =
+  "(?:~|\\$home|\\$\\{home\\}|\\$\\{?env:home\\}?|%userprofile%|\\$\\{?env:userprofile\\}?|%appdata%|\\$\\{?env:appdata\\}?|\\/root|\\/users\\/[^\"'`/]+|\\/home\\/[^\"'`/]+|[a-z]:\\/users\\/[^\"'`/]+)";
+
+const SENSITIVE_HOST_FILE_RE = new RegExp(
+  [
+    "(?:^|\\/)\\.gradle\\/(?:gradle\\.properties|init\\.gradle(?:\\.kts)?)$",
+    "(?:^|\\/)\\.gradle\\/init\\.d(?:\\/|$)",
+    "(?:^|\\/)\\.ssh(?:\\/|$)",
+    "(?:^|\\/)(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)$",
+    "(?:^|\\/)\\.aws(?:\\/|$)",
+    "(?:^|\\/)\\.config\\/(?:gh|gcloud)(?:\\/|$)",
+    "(?:^|\\/)\\.config\\/configstore\\/firebase-tools\\.json$",
+    "(?:^|\\/)\\.config\\/git\\/config$",
+    "(?:^|\\/)(?:%appdata%|\\$\\{?env:appdata\\}?|appdata\\/roaming)\\/gcloud(?:\\/|$)",
+    "(?:^|\\/)github\\s+cli\\/hosts\\.yml$",
+    "(?:^|\\/)\\.android\\/(?:adbkey|[^/]+\\.(?:jks|keystore|p12|pfx))$",
+    "(?:^|\\/)(?:\\.gitconfig|\\.git-credentials|\\.netrc|_netrc|\\.pypirc|\\.docker\\/config\\.json|\\.kube\\/config)$",
+    `^${HOME_ROOT_PREFIX}\\/\\.npmrc$`,
+    "(?:^|\\/)(?:\\.bashrc|\\.bash_profile|\\.zshrc|\\.zprofile|\\.zshenv|\\.profile)$",
+    "(?:^|\\/)(?:microsoft\\.powershell_profile\\.ps1|(?:windows)?powershell\\/profile\\.ps1)$",
+    "^\\$(?:\\{profile\\}|profile(?:\\.[a-z0-9_]+)?)$"
+  ].join("|"),
+  "i"
+);
+
+// Strictly linear O(n) wrapper prefix (no nested ambiguous quantifiers)
+const WRAPPER_TOKENS_PATTERN =
+  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|env(?:\\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\\s+)*";
+
+const NON_ENV_WRAPPER_TOKENS_PATTERN =
+  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|busybox|xargs)|if|then|elif|else|do)\\s+)*";
+
+const SUBAGENT_WRAPPER_PREFIX =
+  `^[\\s({]*${WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w.-]+\\/)+)?(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\\s+["'\`]?[\\s({]*)*${WRAPPER_TOKENS_PATTERN}`;
+
+const NON_ENV_SUBAGENT_WRAPPER_PREFIX =
+  `^[\\s({]*${NON_ENV_WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w.-]+\\/)+)?(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\\s+["'\`]?[\\s({]*)*${NON_ENV_WRAPPER_TOKENS_PATTERN}`;
+
+const BIN_PATH_PREFIX =
+  "(?:[\"'](?:\\\\|(?:\\/[^\"'`/]+)+\\/|[A-Za-z]:\\/(?:[^\"'`/]+\\/)+)?|(?:\\\\|(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w .-]+\\/)+)?)";
+
+const GIT_GLOBAL_OPTS_PATTERN =
+  "(?:(?:-[Cc](?:\\s+|(?=\\S))(?:\"[^\"]*\"|'[^']*'|\\S+)|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source|list-cmds)(?:=|\\s+)(?:\"[^\"]*\"|'[^']*'|\\S+)|--(?:no-pager|bare|literal-pathspecs|no-optional-locks|paginate|no-advice|no-replace-objects|no-lazy-fetch|exec-path|html-path|man-path|info-path)|-[pP])\\s+)*";
+
+const GIT_SAFE_METADATA_CMD_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}git(?:\\.exe)?["']?\\s+${GIT_GLOBAL_OPTS_PATTERN}(commit|tag|log|grep)\\b([\\s\\S]*)$`,
+  "i"
+);
+
+const SUBAGENT_NETWORK_TOOL_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}(curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|certutil|bitsadmin|nc|ncat|netcat|socat|scp|sftp|rsync|ftp|tftp|ssh)(?:\\.exe)?["']?(?=$|[\\s"'\`()])`,
+  "i"
+);
+
+const SUBAGENT_CLOUD_OR_SECRET_CLI_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}(gcloud|aws|az|op|security|cmdkey)(?:\\.exe|\\.cmd|\\.bat)?["']?(?=$|[\\s"'\`()])`,
+  "i"
+);
+
+const SUBAGENT_FIREBASE_CMD_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}firebase(?:-tools)?(?:\\.exe|\\.cmd|\\.bat)?["']?(?:\\s+(.*))?$`,
+  "i"
+);
+
+const SUBAGENT_PKG_INSTALLER_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}(npx|pnpm|yarn|pip|pip3|brew|winget|choco)(?:\\.exe|\\.cmd|\\.bat)?["']?(?=$|[\\s"'\`()])`,
+  "i"
+);
+
+const SUBAGENT_NPM_CMD_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}npm(?:\\.exe|\\.cmd|\\.bat)?["']?(?:\\s+(.*))?$`,
+  "i"
+);
+
+const SUBAGENT_GH_CLI_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}gh(?:\\.exe)?["']?(?=$|[\\s"'\`()])`,
+  "i"
+);
+
+const SUBAGENT_GIT_PUSH_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}git(?:\\.exe)?["']?\\s+${GIT_GLOBAL_OPTS_PATTERN}push(?=$|[\\s"'\`()])`,
+  "i"
+);
+
+const SUBAGENT_GIT_GLOBAL_CONFIG_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}git(?:\\.exe)?["']?\\s+${GIT_GLOBAL_OPTS_PATTERN}config\\b[^;|&\\n]*(?:--global|--system|(?:--file|-f)(?:=|\\s+)[^\\s;|&]*(?:\\.gitconfig|\\.config\\/git\\/config))(?=$|[\\s"'\`()])`,
+  "i"
+);
+
+const SUBAGENT_ENV_CMD_RE = new RegExp(
+  `${NON_ENV_SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}(env|printenv)(?:\\.exe)?["']?(?:\\s+(.*))?$`,
+  "i"
+);
+
+const SUBAGENT_PS_ENV_DUMP_RE = new RegExp(
+  `${NON_ENV_SUBAGENT_WRAPPER_PREFIX}(?:get-childitem|gci|ls|dir|get-item|gi)(?:\\.exe)?\\s+(?:(?:-path|-literalpath)\\s+)?["']?env:(?:[\\/\\\\]?\\*|[\\/\\\\])?["']?(?=$|[\\s"'\`()}])`,
+  "i"
+);
+
 const SAFE_HELPER_SCRIPT_RE =
   /^\s*(?:["'](?:(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?node(?:\.exe)?["']|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?)\s+(?:["'](?:[^"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["']|(?:[^\s"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$/i;
 
 const SINGLE_PIPE_RE = /(?<!\|)\|(?!\|)/;
 
 const MUTATING_VERBS =
-  "tee|rm|mv|cp|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|sc|ac|ri|mi|ni|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh";
+  "tee|rm|mv|cp|copy|xcopy|robocopy|move|ren|rename|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|set-item|sc|ac|ri|mi|ni|cpi|clc|rni|si|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh";
 
 const MUTATING_CMD_RE = new RegExp(
-  `(?:^|[|({]\\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*(?:sudo|command|nohup|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s]+)*|busybox|if|then|elif|else|do)\\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*(?:["'](?:\\\\|(?:\\/[^"'\`/]+)+\\/|[A-Za-z]:\\/(?:[^"'\`/]+\\/)+)?(?:${MUTATING_VERBS})(?:\\.exe)?["']|(?:\\\\|(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w .-]+\\/)+)?(?:${MUTATING_VERBS})(?:\\.exe)?)(?=$|[\\s"'\`(/])`,
+  `(?:^|[|({]\\s*)${WRAPPER_TOKENS_PATTERN}${BIN_PATH_PREFIX}(?:${MUTATING_VERBS})(?:\\.exe)?["']?(?=$|[\\s"'\`()])`,
   "i"
 );
 
-const INPLACE_EDIT_CMD_RE =
-  /(?:^|[|({]\s*)(?:(?:sudo|command|env)\s+)*(?:sed|perl)(?:\.exe)?(?:\s+.*?)?\s+-[a-zA-Z]*i/i;
+const INPLACE_EDIT_CMD_RE = new RegExp(
+  `(?:^|[|({]\\s*)${WRAPPER_TOKENS_PATTERN}${BIN_PATH_PREFIX}(?:sed|perl)(?:\\.exe)?["']?(?:\\s+.*?)?\\s+(?:-[a-zA-Z]*i|--in-place(?:=|\\b))`,
+  "i"
+);
 
-const GIT_MUTATE_RE =
-  /\bgit(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+(?:=\S+)?))*\s+(?:apply\b|restore\b|rm\b|mv\b|checkout\s+(?:[^\s;|&]+\s+)?--(?=\s|$))/i;
+const GIT_MUTATE_RE = new RegExp(
+  `(?:^|[|({]\\s*)${WRAPPER_TOKENS_PATTERN}${BIN_PATH_PREFIX}git(?:\\.exe)?["']?\\s+${GIT_GLOBAL_OPTS_PATTERN}(?:apply|restore|rm|mv|reset|checkout)\\b`,
+  "i"
+);
 
-const ANDROID_CLI_CMD_RE =
-  /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:sudo|command|nohup|env(?:\s+[A-Za-z_][A-Za-z0-9_]*=[^\s]+)*|busybox|if|then|elif|else|do)\s+)*(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-[a-zA-Z]+|\/[cC])\s+["']?\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*(?:["'](?:\\|(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?android(?:\.exe|\.cmd|\.bat)?["']|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?android(?:\.exe|\.cmd|\.bat)?)(?:\s+(?:--sdk(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)|-v|--verbose))*\s+(["']?[a-z-]+["']?)(?:\s+(.*))?$/i;
+const ANDROID_CLI_BASE_RE = new RegExp(
+  `${SUBAGENT_WRAPPER_PREFIX}${BIN_PATH_PREFIX}android(?:\\.exe|\\.cmd|\\.bat)?["']?(?:\\s+(.*))?$`,
+  "i"
+);
 
-const OUTPUT_FLAG_RE = /(?:^|\s)(?:--output|-o)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s;|&><]+))/i;
+const OUTPUT_FLAG_GLOBAL_RE =
+  /(?:^|\s)(?:--output(?:=|\s+)|-o(?:=|\s+|(?=\S)))(?:"([^"]+)"|'([^']+)'|([^\s;|&><]+))/gi;
+
+const SHELL_EXEC_PAYLOAD_RE = new RegExp(
+  `^[\\s({]*${WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w.-]+\\/)+)?(?:(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+|(?:eval|invoke-expression|iex)))\\s+([\\s\\S]+)$`,
+  "i"
+);
 
 const NON_GRADLE_PREFIX_RE = /^(?:\.\/)?(?:docs|tests|scripts|\.agents|\.claude|\.cursor|\.github)\//i;
+
+const ENTER_WORKTREE_RE =
+  /^[\s({]*(?:cd|pushd|set-location|sl|push-location)\b[^\r\n;|&]*(?:["']([^"'`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"'`]+)(?:\/[^"'`]*)?["']|([^\s"'`(=;,]*\.worktrees\/(?:impl|val|doc|wt)-[^/\s"'`(=;,]+)(?:\/[^\s"'`(=;,]*)?)/i;
 
 function detectProvider(scriptFilename, payload) {
   const normalized = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
@@ -70,12 +201,16 @@ function detectProvider(scriptFilename, payload) {
     return "antigravity";
   }
 
-  if (payload && typeof payload === "object") {
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
     if (
+      payload.hook_event_name === "beforeShellExecution" ||
       payload.hook_event_name === "preToolUse" ||
       (typeof payload.command === "string" && !payload.toolCall)
     ) {
       return "cursor";
+    }
+    if (payload.hook_event_name === "BeforeTool" || payload.toolCall) {
+      return "antigravity";
     }
     if (
       payload.hook_event_name === "PreToolUse" ||
@@ -162,7 +297,7 @@ function buildWorktreeContext(rawWt) {
   return { worktreeRoot: wtRoot, repoRoot };
 }
 
-function findWorktreeContext(pathSources, commandLine) {
+function findWorktreeContext(pathSources, commandLine, hasExplicitWorkspace) {
   for (const src of pathSources) {
     if (!src || typeof src !== "string") continue;
     const norm = src.replace(/\\/g, "/").trim();
@@ -174,6 +309,19 @@ function findWorktreeContext(pathSources, commandLine) {
 
   if (commandLine && typeof commandLine === "string") {
     const normCmd = commandLine.replace(/\\/g, "/");
+    if (hasExplicitWorkspace) {
+      // When cwd/workspace is explicitly outside a subagent worktree (e.g. Root Orchestrator in /repo),
+      // only enter subagent worktree mode if a command explicitly cd/pushd's into `.worktrees/{impl,val,doc,wt}-*`.
+      const segments = normCmd.split(/(?:;|\|\||&&|\||&|\r?\n)/);
+      for (const seg of segments) {
+        const enterMatch = seg.match(ENTER_WORKTREE_RE);
+        if (enterMatch) {
+          return buildWorktreeContext(enterMatch[1] || enterMatch[2]);
+        }
+      }
+      return null;
+    }
+
     const quotedMatch = normCmd.match(
       /["']([^"'`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"'`]+)(?=\/|["'])/i
     );
@@ -263,7 +411,6 @@ function isProtectedTargetPath(rawPath, cwd, ctx) {
     return true;
   }
 
-  // Fallback when cwd is omitted and rawPath is a relative escape like ../../AGENTS.md
   if (!cwd && !isAbsolutePosix(normRaw)) {
     const stripped = normRaw.replace(/^(?:\.\.\/)+/, "");
     if (isProtectedRelativePath(stripped)) {
@@ -289,9 +436,179 @@ function segmentReferencesProtectedPath(segment, cwd, ctx) {
   return false;
 }
 
+function stripPosixCommandEscapes(str) {
+  return String(str || "").replace(/(^|[\s({])\\(?=[A-Za-z])/g, "$1");
+}
+
+function stripQuotedText(str) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === quote) {
+        if (quote === "'") {
+          quote = null;
+        } else {
+          let bs = 0;
+          for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
+          if (bs % 2 === 0) quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += " ";
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function hasOutputRedirection(segment) {
-  const withoutNullRedir = segment.replace(/\b2>\s*\/dev\/null\b/gi, "");
-  return /(?:^|[^<])(?:[0-9]*>>?)/.test(withoutNullRedir);
+  const unquoted = stripQuotedText(segment)
+    .replace(/\b2>\s*\/dev\/null\b/gi, "")
+    .replace(/\b[0-9]*>&[0-9]+\b/g, "");
+  return /(?:^|[^<])(?:[0-9]*>>?)/.test(unquoted);
+}
+
+function splitCommandSegmentsRespectingQuotes(str) {
+  const parts = [];
+  let cur = "";
+  let quote = null;
+  const flush = () => {
+    if (cur.trim()) parts.push(cur.trim());
+    cur = "";
+  };
+
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    const next = str[i + 1] || "";
+
+    if (quote === "'") {
+      cur += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === '"') {
+        let bs = 0;
+        for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
+        cur += ch;
+        if (bs % 2 === 0) quote = null;
+        continue;
+      }
+      // Still split on unescaped command substitutions inside double quotes (e.g. echo "$(curl ...)")
+      let bs = 0;
+      for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
+      if (bs % 2 === 0) {
+        if (ch === "`") {
+          flush();
+          continue;
+        }
+        if (ch === "$" && next === "(") {
+          flush();
+          i += 1;
+          continue;
+        }
+      }
+      cur += ch;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+
+    if (ch === ";" || ch === "\n" || ch === "\r" || ch === "`") {
+      flush();
+      continue;
+    }
+    if (ch === "$" && next === "(") {
+      flush();
+      i += 1;
+      continue;
+    }
+    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+      flush();
+      i += 1;
+      continue;
+    }
+    if (ch === "&") {
+      const prev = i > 0 ? str[i - 1] : "";
+      if (prev !== ">" && next !== ">") {
+        flush();
+        continue;
+      }
+    }
+    cur += ch;
+  }
+
+  flush();
+  return parts;
+}
+
+function tokenizeShellArgs(str) {
+  const tokens = [];
+  const re = /(?:"[^"]*"|'[^']*'|[^\s"']+)+/g;
+  let m;
+  while ((m = re.exec(str || "")) !== null) {
+    const cleaned = m[0].replace(/^["'`]+|["'`]+$/g, "").replace(/["']/g, "");
+    if (cleaned) tokens.push(cleaned);
+  }
+  return tokens;
+}
+
+function isGitSafeMetadataSegment(rawSegment) {
+  const norm = stripPosixCommandEscapes(rawSegment).replace(/\\/g, "/");
+  const match = norm.match(GIT_SAFE_METADATA_CMD_RE);
+  if (!match || hasOutputRedirection(rawSegment)) {
+    return false;
+  }
+  const subcmd = (match[1] || "").toLowerCase();
+  const trailingArgs = match[2] || "";
+  const tokens = tokenizeShellArgs(trailingArgs);
+  for (const tok of tokens) {
+    if (
+      /^--(?:no-index|untracked|no-exclude-standard)$/i.test(tok) ||
+      /^--(?:file|template|pathspec-from-file|output)(?:=|$)/i.test(tok)
+    ) {
+      return false;
+    }
+    if ((subcmd === "commit" || subcmd === "tag") && /^-[a-zA-Z]*[Ft]/.test(tok)) {
+      return false;
+    }
+    if (subcmd === "grep" && /^-[a-zA-Z]*[uf]/.test(tok)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function extractCliPositionalTokens(argsText, valueFlagRe, maxCount = 3) {
+  const tokens = tokenizeShellArgs(argsText || "");
+  const positional = [];
+  let afterDoubleDash = false;
+  for (let i = 0; i < tokens.length && positional.length < maxCount; i += 1) {
+    const tok = tokens[i];
+    if (tok === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && tok.startsWith("-")) {
+      if (!tok.includes("=") && valueFlagRe && valueFlagRe.test(tok)) {
+        i += 1;
+      }
+      continue;
+    }
+    positional.push(tok.toLowerCase());
+  }
+  return positional;
 }
 
 function unquoteToken(tok) {
@@ -307,7 +624,15 @@ function splitPipesRespectingQuotes(str) {
     const ch = str[i];
     if (quote) {
       cur += ch;
-      if (ch === quote && str[i - 1] !== "\\") quote = null;
+      if (ch === quote) {
+        if (quote === "'") {
+          quote = null;
+        } else {
+          let bs = 0;
+          for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
+          if (bs % 2 === 0) quote = null;
+        }
+      }
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -337,7 +662,7 @@ function extractLeadingTokens(str, maxCount = 2) {
 function isGitIgnoredInWorktree(rawOut, cwd, ctx) {
   const baseDir = ctx && ctx.worktreeRoot ? ctx.worktreeRoot : "";
   if (!baseDir || !fs.existsSync(path.join(baseDir, ".git"))) {
-    return null; // Not a real git worktree on disk (e.g. synthetic test dir)
+    return null;
   }
   const runCwd = cwd && fs.existsSync(cwd) ? cwd : baseDir;
   try {
@@ -353,13 +678,11 @@ function isGitIgnoredInWorktree(rawOut, cwd, ctx) {
 
 function isSafeArtifactOutputPath(rawOut, cwd, ctx) {
   if (!rawOut || typeof rawOut !== "string") return false;
-  // Preserve exact shell argument: reject leading/trailing whitespace (e.g. " /tmp/previews")
   if (rawOut !== rawOut.trim() || rawOut.length === 0) return false;
 
   const slashNorm = rawOut.replace(/\\/g, "/");
   const lowerRaw = slashNorm.toLowerCase();
 
-  // Check OS temp directories first (reject any '..' traversal inside temp paths)
   if (!lowerRaw.includes("..")) {
     const collapsedTemp = normalizePosix(slashNorm).toLowerCase();
     if (
@@ -370,7 +693,7 @@ function isSafeArtifactOutputPath(rawOut, cwd, ctx) {
       collapsedTemp.startsWith("/var/folders/") ||
       collapsedTemp.startsWith("c:/windows/temp/") ||
       /^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(collapsedTemp) ||
-      /^(?:\$env:(?:temp|tmp)|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|\/)/.test(lowerRaw)
+      /^(?:\$\{?env:(?:temp|tmp)\}?|%(?:temp|tmp)%|\$\{?(?:tmpdir|temp|tmp)\}?)($|\/)/.test(lowerRaw)
     ) {
       return true;
     }
@@ -380,29 +703,86 @@ function isSafeArtifactOutputPath(rawOut, cwd, ctx) {
   if (collapsed.startsWith("..")) return false;
   if (!/(?:^|\/)build\/outputs(?:\/|$)/.test(collapsed)) return false;
 
-  // Reject non-Gradle tracked directories (e.g. docs/build/outputs/previews)
   const relFromWt = ctx && ctx.worktreeRoot ? relativeToBase(ctx.worktreeRoot, collapsed) : null;
+  if (
+    isAbsolutePosix(collapsed) &&
+    ctx &&
+    ctx.worktreeRoot &&
+    isAbsolutePosix(ctx.worktreeRoot) &&
+    relFromWt === null
+  ) {
+    return false;
+  }
   const checkRel = relFromWt !== null ? relFromWt : collapsed;
   if (NON_GRADLE_PREFIX_RE.test(checkRel)) return false;
 
-  // When running inside a real git worktree on disk, verify Git actually ignores the destination
   const gitIgnored = isGitIgnoredInWorktree(rawOut, cwd, ctx);
   if (gitIgnored === false) return false;
 
   return true;
 }
 
+function extractAllOutputFlagValues(rest) {
+  const values = [];
+  for (const m of rest.matchAll(OUTPUT_FLAG_GLOBAL_RE)) {
+    values.push(m[1] || m[2] || m[3] || "");
+  }
+  return values;
+}
+
 function checkAndroidCliPolicy(normSegment, cwd, ctx) {
-  const match = normSegment.match(ANDROID_CLI_CMD_RE);
+  const match = normSegment.match(ANDROID_CLI_BASE_RE);
   if (!match) {
     return null;
   }
 
-  const subcommand = unquoteToken(match[1]).toLowerCase();
-  const rest = (match[2] || "").trim();
-  const [action1 = "", action2 = ""] = extractLeadingTokens(rest, 2);
+  const rawArgs = (match[1] || "").trim();
+  if (!rawArgs) {
+    return null;
+  }
 
-  // 1. Block production Crashlytics telemetry & Google auth inside subagent worktrees
+  const tokens = tokenizeShellArgs(rawArgs).map((t) => t.replace(/[)}]+$/, "")).filter(Boolean);
+  const androidValueFlagRe =
+    /^(?:--sdk|--device|-d|-s|--serial|--package|--apk|--apks|--channel|--output|-o|--screenshot|--string|--format|--firebase-app|--avd|--profile|--duration)$/i;
+
+  let subcommand = "";
+  let subIdx = -1;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === "--") continue;
+    if (tok.startsWith("-")) {
+      if (!tok.includes("=") && androidValueFlagRe.test(tok)) {
+        i += 1;
+      }
+      continue;
+    }
+    if (/^[a-z][a-z0-9-]*$/i.test(tok)) {
+      subcommand = tok.toLowerCase();
+      subIdx = i;
+      break;
+    }
+  }
+
+  if (!subcommand) {
+    return null;
+  }
+
+  const remainingTokens = tokens.slice(subIdx + 1);
+  const actions = [];
+  for (let i = 0; i < remainingTokens.length && actions.length < 2; i += 1) {
+    const tok = remainingTokens[i];
+    if (tok === "--") continue;
+    if (tok.startsWith("-")) {
+      if (!tok.includes("=") && androidValueFlagRe.test(tok)) {
+        i += 1;
+      }
+      continue;
+    }
+    actions.push(tok.toLowerCase());
+  }
+  const [action1 = "", action2 = ""] = actions;
+  const rest = rawArgs;
+
   if (subcommand === "signals" || subcommand === "auth") {
     return (
       "Blocked by Android AI Workflow Foundation harness protection hook: " +
@@ -411,12 +791,44 @@ function checkAndroidCliPolicy(normSegment, cwd, ctx) {
     );
   }
 
-  // Allow help-only lookups cleanly
   if (/(?:^|\s)(?:-h|--help)(?=\s|$)/i.test(rest)) {
     return null;
   }
 
-  // 2. Profiler policy: block standalone heapdump; require git-ignored/temp --output for leakcanary start & systemtrace
+  if (subcommand === "skills" || subcommand === "update") {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'android ${subcommand}'. ` +
+      "Skill management and global Android CLI updates are reserved for the main agent in the root workspace."
+    );
+  }
+
+  if (subcommand === "sdk" && /^(?:install|update|remove|uninstall)$/.test(action1)) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not mutate global Android SDK packages via 'android sdk ${action1}'. ` +
+      "Read-only inspection ('android sdk list') remains allowed."
+    );
+  }
+
+  if (subcommand === "emulator" && /^(?:remove|delete)$/.test(action1)) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not delete developer AVDs via 'android emulator ${action1}'.`
+    );
+  }
+
+  if (subcommand === "screen" && action1 === "capture") {
+    const outValues = extractAllOutputFlagValues(rest);
+    if (outValues.length === 0 || outValues.some((v) => !isSafeArtifactOutputPath(v, cwd, ctx))) {
+      return (
+        "Blocked by Android AI Workflow Foundation harness protection hook: " +
+        "'android screen capture' in subagent worktrees must specify '-o' / '--output' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
+      );
+    }
+    return null;
+  }
+
   if (subcommand === "profiler") {
     if (action1 === "heapdump") {
       return (
@@ -429,9 +841,8 @@ function checkAndroidCliPolicy(normSegment, cwd, ctx) {
     const isLeakCanaryStart = action1 === "leakcanary" && action2 === "start";
     const isSystemTraceCapture = action1 === "systemtrace" && action2 !== "prepare";
     if (isLeakCanaryStart || isSystemTraceCapture) {
-      const outMatch = rest.match(OUTPUT_FLAG_RE);
-      const outVal = outMatch ? outMatch[1] || outMatch[2] || outMatch[3] || "" : "";
-      if (!isSafeArtifactOutputPath(outVal, cwd, ctx)) {
+      const outValues = extractAllOutputFlagValues(rest);
+      if (outValues.length === 0 || outValues.some((v) => !isSafeArtifactOutputPath(v, cwd, ctx))) {
         return (
           "Blocked by Android AI Workflow Foundation harness protection hook: " +
           "'android profiler' captures in subagent worktrees must specify '--output' / '-o' inside a git-ignored 'build/outputs/...' directory or OS temp directory (never the tracked worktree)."
@@ -441,17 +852,13 @@ function checkAndroidCliPolicy(normSegment, cwd, ctx) {
     return null;
   }
 
-  // 3. Preview render policy: omitting -o uses OS temp dir (safe); explicit -o must stay in git-ignored build/outputs/ or OS temp
   if (subcommand === "preview" && action1 === "render") {
-    const outMatch = rest.match(OUTPUT_FLAG_RE);
-    if (outMatch) {
-      const outVal = outMatch[1] || outMatch[2] || outMatch[3] || "";
-      if (!isSafeArtifactOutputPath(outVal, cwd, ctx)) {
-        return (
-          "Blocked by Android AI Workflow Foundation harness protection hook: " +
-          "'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
-        );
-      }
+    const outValues = extractAllOutputFlagValues(rest);
+    if (outValues.some((v) => !isSafeArtifactOutputPath(v, cwd, ctx))) {
+      return (
+        "Blocked by Android AI Workflow Foundation harness protection hook: " +
+        "'android preview render' with '-o' / '--output' in subagent worktrees must target a git-ignored 'build/outputs/...' directory or OS temp directory (or omit '-o' to use the default temp dir)."
+      );
     }
     return null;
   }
@@ -459,7 +866,224 @@ function checkAndroidCliPolicy(normSegment, cwd, ctx) {
   return null;
 }
 
-function checkProtectedCommand(commandLine, cwd, ctx) {
+function isSensitiveHostFilePath(rawPath, cwd) {
+  if (!rawPath || typeof rawPath !== "string") return false;
+  const slashRaw = rawPath.replace(/\\/g, "/").trim().replace(/\/+$/, "");
+  if (!slashRaw) return false;
+
+  const candidates = [slashRaw, normalizePosix(slashRaw).replace(/\/+$/, "")];
+  if (
+    cwd &&
+    !isAbsolutePosix(slashRaw) &&
+    !/^(?:~|\$home|\$\{home\}|\$\{?env:(?:home|userprofile|appdata)\}?|%userprofile%|%appdata%|\$profile|\$\{profile\})/i.test(
+      slashRaw
+    )
+  ) {
+    const joined = normalizePosix(`${normalizePosix(cwd)}/${slashRaw}`).replace(/\/+$/, "");
+    candidates.push(joined);
+  }
+
+  for (const candidate of candidates) {
+    if (SENSITIVE_HOST_FILE_RE.test(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFullEnvDumpCommand(pipedCmd) {
+  if (SUBAGENT_PS_ENV_DUMP_RE.test(pipedCmd)) {
+    return true;
+  }
+
+  const m = pipedCmd.match(SUBAGENT_ENV_CMD_RE);
+  if (!m) {
+    return false;
+  }
+
+  const bin = m[1].toLowerCase();
+  const rawArgs = (m[2] || "").replace(/["')}\s]+$/g, "").trim();
+  if (!rawArgs) {
+    return true;
+  }
+
+  const tokens = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let tm;
+  while ((tm = re.exec(rawArgs)) !== null) {
+    const t = (tm[1] ?? tm[2] ?? tm[3] ?? "").trim();
+    if (t) tokens.push(t);
+  }
+
+  if (bin === "printenv") {
+    // Bare `printenv` or `printenv -0` dumps all env vars; `printenv JAVA_HOME` names a specific var (allowed)
+    let afterDoubleDash = false;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (tok === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (!afterDoubleDash && tok.startsWith("-")) {
+        continue;
+      }
+      if (/^[0-9]*(?:>>?|<)$/.test(tok)) {
+        i += 1; // skip redirection target filename (e.g. `printenv > /tmp/leak.txt`)
+        continue;
+      }
+      if (/^[0-9]*(?:>>?|<)/.test(tok)) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  // `env` with no executable command after flags/assignments dumps the entire environment
+  let afterDoubleDash = false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && tok.startsWith("-")) {
+      if (/^(?:-u|--unset|-C|--chdir|-S|--split-string)$/i.test(tok)) {
+        i += 1;
+      }
+      continue;
+    }
+    if (!afterDoubleDash && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+      continue;
+    }
+    if (/^[0-9]*(?:>>?|<)$/.test(tok)) {
+      i += 1; // skip redirection target filename (e.g. `env > /tmp/leak.txt`)
+      continue;
+    }
+    if (/^[0-9]*(?:>>?|<)/.test(tok)) {
+      continue;
+    }
+    return false; // Found a real command to execute (e.g. `env CI=true ./gradlew test`)
+  }
+  return true;
+}
+
+function checkSubagentNetworkAndRemotePolicy(pipedCmd) {
+  const netMatch = pipedCmd.match(SUBAGENT_NETWORK_TOOL_RE);
+  if (netMatch) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run outbound network/transfer command '${netMatch[1]}'. ` +
+      "Subagents perform local verification only (Gradle, JUnit, static-audit, local emulator ADB)."
+    );
+  }
+
+  const cloudMatch = pipedCmd.match(SUBAGENT_CLOUD_OR_SECRET_CLI_RE);
+  if (cloudMatch) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run cloud or OS secret-manager CLI '${cloudMatch[1]}'.`
+    );
+  }
+
+  const fbMatch = pipedCmd.match(SUBAGENT_FIREBASE_CMD_RE);
+  if (fbMatch) {
+    const pos = extractCliPositionalTokens(
+      fbMatch[1],
+      /^(?:-P|--project|--config|--token|--account|--only|--except|-m|--message)$/i,
+      2
+    );
+    if (
+      pos[0] &&
+      /^(?:deploy|firestore:delete|database:remove|functions:delete|hosting:disable|auth:export|login|logout|apps:sdkconfig)$/i.test(
+        pos[0]
+      )
+    ) {
+      return (
+        "Blocked by Android AI Workflow Foundation harness protection hook: " +
+        "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run remote or destructive Firebase CLI operations (deploy, delete, auth:export, login/logout)."
+      );
+    }
+  }
+
+  const pkgMatch = pipedCmd.match(SUBAGENT_PKG_INSTALLER_RE);
+  if (pkgMatch) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      `Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run external package installer or remote runner '${pkgMatch[1]}'. ` +
+      "Use Gradle/libs.versions.toml for Android dependencies and 'node .agents/skills/<skill>/scripts/<name>.mjs' for Foundation helper scripts."
+    );
+  }
+
+  const npmMatch = pipedCmd.match(SUBAGENT_NPM_CMD_RE);
+  if (npmMatch) {
+    const pos = extractCliPositionalTokens(
+      npmMatch[1],
+      /^(?:--prefix|-C|--registry|--loglevel|--cache|--userconfig|--globalconfig|--workspace|-w)$/i,
+      2
+    );
+    if (
+      pos[0] &&
+      /^(?:install|i|ci|add|publish|exec|x|update|up|upgrade|uninstall|rm|remove|login|adduser|token)$/i.test(
+        pos[0]
+      )
+    ) {
+      return (
+        "Blocked by Android AI Workflow Foundation harness protection hook: " +
+        "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run mutating or remote 'npm' commands (install, publish, exec/x, token)."
+      );
+    }
+  }
+
+  if (SUBAGENT_GH_CLI_RE.test(pipedCmd)) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run GitHub CLI ('gh'). " +
+      "PR inspection, comments, and publishing are reserved for workflow-orchestrator in the root workspace."
+    );
+  }
+
+  if (SUBAGENT_GIT_PUSH_RE.test(pipedCmd)) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not run 'git push'. " +
+      "Subagents commit locally to wt/impl-<id>; remote pushing is reserved for workflow-orchestrator."
+    );
+  }
+
+  if (SUBAGENT_GIT_GLOBAL_CONFIG_RE.test(pipedCmd)) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not modify global or system Git configuration ('git config --global/--system')."
+    );
+  }
+
+  if (isFullEnvDumpCommand(pipedCmd)) {
+    return (
+      "Blocked by Android AI Workflow Foundation harness protection hook: " +
+      "Dumping the entire process environment ('env', 'printenv', 'Get-ChildItem Env:') inside subagent worktrees is prohibited to prevent leaking exported shell tokens. " +
+      "Query specific non-secret variables (e.g. ANDROID_HOME, JAVA_HOME) instead."
+    );
+  }
+
+  return null;
+}
+
+function extractWrappedShellPayload(segment) {
+  const m = String(segment || "").match(SHELL_EXEC_PAYLOAD_RE);
+  if (!m) return null;
+  const body = (m[1] || "").trim().replace(/[)}]+$/, "").trim();
+  if (!body) return null;
+  if (body.startsWith('"') && body.endsWith('"') && body.length >= 2) {
+    return body.slice(1, -1).replace(/\\(["\\])/g, "$1").trim();
+  }
+  if (body.startsWith("'") && body.endsWith("'") && body.length >= 2) {
+    return body.slice(1, -1).trim();
+  }
+  return null;
+}
+
+function checkProtectedCommand(commandLine, cwd, ctx, depth = 0) {
   if (!commandLine || typeof commandLine !== "string") {
     return null;
   }
@@ -469,26 +1093,48 @@ function checkProtectedCommand(commandLine, cwd, ctx) {
     "Subagent worktrees (.worktrees/{impl,val,doc,wt}-*) must not mutate protected governance, hook, or CI workflow files " +
     "(.agents/, .claude/, .cursor/, .github/workflows/, AGENTS.md, CONSTRAINTS.md).";
 
-  const segments = commandLine.split(/(?:;|\|\||&&|(?<!>)&(?!>)|\r?\n)/);
+  const segments = splitCommandSegmentsRespectingQuotes(commandLine);
 
   for (const rawSegment of segments) {
     const segment = rawSegment.trim();
     if (!segment) continue;
 
-    const normSegment = segment.replace(/\\/g, "/");
-    for (const pipedCmd of splitPipesRespectingQuotes(normSegment)) {
+    // Split pipes on RAW segment BEFORE normalizing backslashes so escaped quotes (\") stay intact
+    const rawPipedList = splitPipesRespectingQuotes(segment);
+    for (const rawPipedCmd of rawPipedList) {
+      if (isGitSafeMetadataSegment(rawPipedCmd)) {
+        continue;
+      }
+      if (depth < 2) {
+        const innerPayload = extractWrappedShellPayload(stripPosixCommandEscapes(rawPipedCmd).replace(/\\/g, "/"));
+        if (innerPayload) {
+          const innerBlock = checkProtectedCommand(innerPayload, cwd, ctx, depth + 1);
+          if (innerBlock) return innerBlock;
+        }
+      }
+      const pipedCmd = stripPosixCommandEscapes(rawPipedCmd).replace(/\\/g, "/");
       const androidCliBlock = checkAndroidCliPolicy(pipedCmd, cwd, ctx);
       if (androidCliBlock) {
         return androidCliBlock;
       }
+
+      const networkOrRemoteBlock = checkSubagentNetworkAndRemotePolicy(pipedCmd);
+      if (networkOrRemoteBlock) {
+        return networkOrRemoteBlock;
+      }
     }
 
+    if (rawPipedList.length === 1 && isGitSafeMetadataSegment(segment)) {
+      continue;
+    }
+
+    const normSegment = stripPosixCommandEscapes(segment).replace(/\\/g, "/");
     if (!segmentReferencesProtectedPath(segment, cwd, ctx)) {
       continue;
     }
 
     const helperMatch = normSegment.match(SAFE_HELPER_SCRIPT_RE);
-    if (helperMatch && !hasOutputRedirection(normSegment) && !SINGLE_PIPE_RE.test(normSegment)) {
+    if (helperMatch && !hasOutputRedirection(segment) && !SINGLE_PIPE_RE.test(normSegment)) {
       const trailingArgs = (helperMatch[1] || "").trim();
       if (!trailingArgs || !segmentReferencesProtectedPath(trailingArgs, cwd, ctx)) {
         continue;
@@ -496,7 +1142,7 @@ function checkProtectedCommand(commandLine, cwd, ctx) {
     }
 
     if (
-      hasOutputRedirection(normSegment) ||
+      hasOutputRedirection(segment) ||
       MUTATING_CMD_RE.test(normSegment) ||
       INPLACE_EDIT_CMD_RE.test(normSegment) ||
       GIT_MUTATE_RE.test(normSegment)
@@ -508,13 +1154,25 @@ function checkProtectedCommand(commandLine, cwd, ctx) {
   return null;
 }
 
+function extractStringArray(val) {
+  if (!Array.isArray(val)) return [];
+  return val.filter((item) => typeof item === "string" && item.trim().length > 0);
+}
+
 function evaluatePayload(payload) {
+  const workspaceArrayPaths = [
+    ...extractStringArray(payload?.workspacePaths),
+    ...extractStringArray(payload?.workspace_roots),
+    ...extractStringArray(payload?.workspaceRoots)
+  ];
+
   const cwd =
     payload?.cwd ||
     payload?.workspace_root ||
     payload?.workspaceRoot ||
     payload?.tool_input?.cwd ||
     payload?.toolCall?.args?.Cwd ||
+    workspaceArrayPaths[0] ||
     "";
 
   const targetPaths = [
@@ -537,7 +1195,22 @@ function evaluatePayload(payload) {
     payload?.command ||
     "";
 
-  const ctx = findWorktreeContext([cwd, ...targetPaths], commandLine);
+  // Unconditional host protection: never allow file-edit tools to mutate $HOME credentials or shell profiles
+  for (const targetPath of targetPaths) {
+    if (isSensitiveHostFilePath(targetPath, cwd)) {
+      return (
+        "Blocked by Android AI Workflow Foundation harness protection hook: " +
+        `Modifying developer-machine credential or shell startup file '${targetPath}' via AI file-edit tools is strictly prohibited.`
+      );
+    }
+  }
+
+  const hasExplicitWorkspace = Boolean(cwd || workspaceArrayPaths.length > 0);
+  const ctx = findWorktreeContext(
+    [cwd, ...workspaceArrayPaths, ...targetPaths],
+    commandLine,
+    hasExplicitWorkspace
+  );
   if (!ctx) {
     return null;
   }
@@ -580,7 +1253,7 @@ function main() {
     let payload;
     try {
       payload = JSON.parse(rawInput);
-      if (payload === null || typeof payload !== "object") {
+      if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
         throw new Error("Hook payload must be a JSON object.");
       }
     } catch (_err) {

@@ -29,27 +29,42 @@ function parseCommitMessage(cmd) {
   return match ? match[1] : null;
 }
 
-function buildResponse(payload, blocked, reason) {
-  if (payload?.tool_name || payload?.hook_event_name) {
-    // Claude Code
-    if (blocked) {
-      return {
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: reason
-        }
-      };
+function detectProvider(scriptFilename, payload) {
+  const norm = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
+  if (norm.includes("/.claude/hooks/")) return "claude";
+  if (norm.includes("/.cursor/hooks/")) return "cursor";
+  if (norm.includes("/.agents/hooks/")) return "antigravity";
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    if (
+      payload.hook_event_name === "beforeShellExecution" ||
+      payload.hook_event_name === "preToolUse" ||
+      (typeof payload.command === "string" && !payload.toolCall)
+    ) {
+      return "cursor";
     }
-    return {};
+    if (payload.hook_event_name === "BeforeTool" || payload.toolCall) return "antigravity";
+    if (payload.tool_name || payload.hook_event_name) return "claude";
   }
-  if (payload?.command && !payload?.toolCall) {
-    // Cursor
+  return "antigravity";
+}
+
+function buildResponse(provider, blocked, reason) {
+  if (provider === "claude") {
+    return blocked
+      ? {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: reason
+          }
+        }
+      : null;
+  }
+  if (provider === "cursor") {
     return blocked
       ? { permission: "deny", user_message: reason, agent_message: reason }
       : { permission: "allow" };
   }
-  // Gemini / Antigravity
   return blocked ? { decision: "deny", reason: reason } : { decision: "allow" };
 }
 
@@ -57,26 +72,44 @@ let raw = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => (raw += chunk));
 process.stdin.on("end", () => {
-  try {
-    const payload = raw.trim() ? JSON.parse(raw) : {};
-    const command = extractCommand(payload);
-
-    if (/\bgit\s+commit\b/i.test(command)) {
-      const message = parseCommitMessage(command);
-      if (message && !CONVENTIONAL_COMMIT_REGEX.test(message)) {
-        const reason =
-          "Commit message violates Conventional Commits: '<type>(<scope>): <description>'. Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.";
-        process.stdout.write(JSON.stringify(buildResponse(payload, true, reason)) + "\n");
-        process.exit(0);
-      }
-    }
-
-    process.stdout.write(JSON.stringify(buildResponse(payload, false, "")) + "\n");
-    process.exit(0);
-  } catch (_e) {
-    process.stdout.write(JSON.stringify({ decision: "allow", permission: "allow" }) + "\n");
+  if (!raw.trim()) {
+    const provider = detectProvider(__filename, null);
+    const resp = buildResponse(provider, false, "");
+    if (resp) process.stdout.write(JSON.stringify(resp) + "\n");
     process.exit(0);
   }
+
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Payload must be a JSON object.");
+    }
+  } catch (_e) {
+    const provider = detectProvider(__filename, null);
+    const reason = "Blocked by commit guard hook (fail-closed): Malformed JSON payload received on stdin.";
+    process.stderr.write(reason + "\n");
+    const resp = buildResponse(provider, true, reason);
+    if (resp) process.stdout.write(JSON.stringify(resp) + "\n");
+    process.exit(provider === "claude" || provider === "cursor" ? 2 : 0);
+  }
+
+  const provider = detectProvider(__filename, payload);
+  const command = extractCommand(payload);
+
+  if (/\bgit\s+commit\b/i.test(command)) {
+    const message = parseCommitMessage(command);
+    if (message && !CONVENTIONAL_COMMIT_REGEX.test(message)) {
+      const reason =
+        "Commit message violates Conventional Commits: '<type>(<scope>): <description>'. Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.";
+      process.stdout.write(JSON.stringify(buildResponse(provider, true, reason)) + "\n");
+      process.exit(0);
+    }
+  }
+
+  const resp = buildResponse(provider, false, "");
+  if (resp) process.stdout.write(JSON.stringify(resp) + "\n");
+  process.exit(0);
 });
 ```
 
@@ -100,48 +133,94 @@ function extractCommand(payload) {
 }
 
 const REASON =
-  "Force pushing (git push --force / -f) is strictly prohibited by project governance to prevent remote history loss.";
+  "Force pushing (git push --force / --force-with-lease / -f / +refspec) is strictly prohibited by project governance to prevent remote history loss.";
+
+function detectProvider(scriptFilename, payload) {
+  const norm = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
+  if (norm.includes("/.claude/hooks/")) return "claude";
+  if (norm.includes("/.cursor/hooks/")) return "cursor";
+  if (norm.includes("/.agents/hooks/")) return "antigravity";
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    if (
+      payload.hook_event_name === "beforeShellExecution" ||
+      payload.hook_event_name === "preToolUse" ||
+      (typeof payload.command === "string" && !payload.toolCall)
+    ) {
+      return "cursor";
+    }
+    if (payload.hook_event_name === "BeforeTool" || payload.toolCall) return "antigravity";
+    if (payload.tool_name || payload.hook_event_name) return "claude";
+  }
+  return "antigravity";
+}
+
+function buildResponse(provider, blocked, reason) {
+  if (provider === "claude") {
+    return blocked
+      ? {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: reason
+          }
+        }
+      : null;
+  }
+  if (provider === "cursor") {
+    return blocked
+      ? { permission: "deny", user_message: reason, agent_message: reason }
+      : { permission: "allow" };
+  }
+  return blocked ? { decision: "deny", reason: reason } : { decision: "allow" };
+}
 
 let raw = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => (raw += chunk));
 process.stdin.on("end", () => {
-  try {
-    const payload = raw.trim() ? JSON.parse(raw) : {};
-    const command = extractCommand(payload);
-
-    const isForcePush = /\bgit\s+push\b.*?(?:--force|-f\b|\+)/i.test(command);
-
-    if (isForcePush) {
-      if (payload?.tool_name || payload?.hook_event_name) {
-        process.stdout.write(
-          JSON.stringify({
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse",
-              permissionDecision: "deny",
-              permissionDecisionReason: REASON
-            }
-          }) + "\n"
-        );
-      } else if (payload?.command && !payload?.toolCall) {
-        process.stdout.write(
-          JSON.stringify({
-            permission: "deny",
-            user_message: REASON,
-            agent_message: REASON
-          }) + "\n"
-        );
-      } else {
-        process.stdout.write(JSON.stringify({ decision: "deny", reason: REASON }) + "\n");
-      }
-      process.exit(0);
-    }
-
-    process.stdout.write(JSON.stringify({ decision: "allow", permission: "allow" }) + "\n");
-    process.exit(0);
-  } catch (_e) {
+  if (!raw.trim()) {
+    const provider = detectProvider(__filename, null);
+    const resp = buildResponse(provider, false, "");
+    if (resp) process.stdout.write(JSON.stringify(resp) + "\n");
     process.exit(0);
   }
+
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Payload must be a JSON object.");
+    }
+  } catch (_e) {
+    const provider = detectProvider(__filename, null);
+    const reason = "Blocked by force-push guard hook (fail-closed): Malformed JSON payload received on stdin.";
+    process.stderr.write(reason + "\n");
+    const resp = buildResponse(provider, true, reason);
+    if (resp) process.stdout.write(JSON.stringify(resp) + "\n");
+    process.exit(provider === "claude" || provider === "cursor" ? 2 : 0);
+  }
+
+  const provider = detectProvider(__filename, payload);
+  const command = extractCommand(payload);
+
+  const segments = command.split(/(?:;|\|\||&&|\||&|\r?\n|`|\$\()/);
+  const isForcePush = segments.some((rawSeg) => {
+    const seg = rawSeg.trim();
+    const pushMatch = seg.match(
+      /^[\s({]*git(?:\.exe)?(?:\s+-[Cc](?:\s+|(?=\S))\S+)*\s+push\b(.*)$/i
+    );
+    if (!pushMatch) return false;
+    const args = pushMatch[1] || "";
+    return (
+      /(?:^|\s)--(?:force(?:-(?:with-lease|if-includes)(?:=\S+)?)?|mirror)(?=$|\s)/i.test(args) ||
+      /(?:^|\s)-[a-zA-Z0-9]*f[a-zA-Z0-9]*(?=$|\s)/.test(args) ||
+      /(?:^|\s)["']?\+\S+/.test(args)
+    );
+  });
+
+  const resp = buildResponse(provider, isForcePush, isForcePush ? REASON : "");
+  if (resp) process.stdout.write(JSON.stringify(resp) + "\n");
+  process.exit(0);
 });
 ```
 
