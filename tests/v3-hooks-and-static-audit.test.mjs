@@ -1263,6 +1263,248 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
     );
   });
 
+  test("static-audit.mjs handles PR #11 review-fix regressions (trailing tokens, Windows escaped paths, buildSrc tests, inline block comments, scoped taint, reassignments, aliases, multi-line calls)", () => {
+    // 1. Static logger call with trailing brace must NOT trigger false positive
+    const staticBraceDiff = [
+      "diff --git a/app/build.gradle.kts b/app/build.gradle.kts",
+      "--- a/app/build.gradle.kts",
+      "+++ b/app/build.gradle.kts",
+      "@@ -1,0 +2,3 @@",
+      '+if (true) { logger.warn("keystore.properties not found") }',
+      '+println("ok"); println(System.getenv("TOKEN"))',
+      '+if (true) { logger.warn("val=${secret}") }'
+    ].join("\n");
+    const staticBraceAudit = auditDiff({ entries: parseUnifiedDiff(staticBraceDiff) });
+    assert.deepEqual(
+      staticBraceAudit.blockers.map((b) => [b.rule, b.line]),
+      [
+        ["GRADLE_SECRET_LEAK_PRINT", 3],
+        ["GRADLE_SECRET_LEAK_PRINT", 4]
+      ]
+    );
+
+    // 2. Windows escaped backslash separator in secret path matchers
+    const winEscapedDiff = [
+      "diff --git a/app/src/test/java/com/demo/WinPathTest.kt b/app/src/test/java/com/demo/WinPathTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/WinPathTest.kt",
+      "@@ -0,0 +1,1 @@",
+      '+val x = File(System.getProperty("user.home"), ".gradle\\\\gradle.properties").readText()',
+      "diff --git a/app/build.gradle.kts b/app/build.gradle.kts",
+      "--- a/app/build.gradle.kts",
+      "+++ b/app/build.gradle.kts",
+      "@@ -1,0 +2,1 @@",
+      '+val g = File(System.getProperty("user.home"), ".gradle\\\\gradle.properties").readText()'
+    ].join("\n");
+    const winEscapedAudit = auditDiff({ entries: parseUnifiedDiff(winEscapedDiff) });
+    assert.ok(winEscapedAudit.blockers.some((b) => b.rule === "TEST_SECRET_FILE_READ"));
+    assert.ok(winEscapedAudit.warnings.some((w) => w.rule === "GRADLE_SENSITIVE_FILE_READ"));
+
+    // 3. Test sources under buildSrc/ must NOT trigger GRADLE_BUILD_NETWORK_CALL (main sources still must)
+    const buildSrcDiff = [
+      "diff --git a/buildSrc/src/test/kotlin/ExampleTest.kt b/buildSrc/src/test/kotlin/ExampleTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/buildSrc/src/test/kotlin/ExampleTest.kt",
+      "@@ -0,0 +1,1 @@",
+      "+val client = OkHttpClient()",
+      "diff --git a/buildSrc/src/main/kotlin/ExamplePlugin.kt b/buildSrc/src/main/kotlin/ExamplePlugin.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/buildSrc/src/main/kotlin/ExamplePlugin.kt",
+      "@@ -0,0 +1,1 @@",
+      "+val client = OkHttpClient()"
+    ].join("\n");
+    const buildSrcAudit = auditDiff({ entries: parseUnifiedDiff(buildSrcDiff) });
+    const netBlockers = buildSrcAudit.blockers.filter((b) => b.rule === "GRADLE_BUILD_NETWORK_CALL");
+    assert.equal(netBlockers.length, 1);
+    assert.equal(netBlockers[0].file, "buildSrc/src/main/kotlin/ExamplePlugin.kt");
+
+    // 4. Inline and multi-line block comments stripped before auditing executable code
+    const commentDiff = [
+      "diff --git a/app/src/test/java/com/demo/CommentTest.kt b/app/src/test/java/com/demo/CommentTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/CommentTest.kt",
+      "@@ -0,0 +1,4 @@",
+      '+/* diagnostic */ println(System.getenv("TOKEN"))',
+      "+/*",
+      '+ * println(System.getenv("IGNORED"))',
+      '+ */ println(System.getenv("REAL"))'
+    ].join("\n");
+    const commentAudit = auditDiff({ entries: parseUnifiedDiff(commentDiff) });
+    assert.deepEqual(
+      commentAudit.blockers.map((b) => [b.rule, b.line]),
+      [
+        ["TEST_SECRET_LEAK_PRINT", 1],
+        ["TEST_SECRET_LEAK_PRINT", 4]
+      ]
+    );
+
+    // 5. Pre-existing taint + scope reset + bare reassignments + path alias propagation + Gradle full-file read
+    const scopedFile = [
+      "class ScopedTest {",
+      "    fun a() {",
+      '        val token = System.getenv("TOKEN")',
+      "        println(token)",
+      "    }",
+      "    fun b() {",
+      '        val safe = "ok"',
+      "        println(safe)",
+      '        var value = "init"',
+      '        value = System.getenv("TOKEN")',
+      "        println(value)",
+      '        var cleared = System.getenv("TOKEN")',
+      '        cleared = "safe"',
+      "        println(cleared)",
+      '        val p = "local.properties"',
+      '        var q = "safe.txt"',
+      "        q = p",
+      "        File(q).readText()",
+      "    }",
+      "    fun c() {",
+      "        println(token)",
+      "    }",
+      "}"
+    ].join("\n");
+    const scopedDiff = [
+      "diff --git a/app/src/test/java/com/demo/ScopedTest.kt b/app/src/test/java/com/demo/ScopedTest.kt",
+      "--- a/app/src/test/java/com/demo/ScopedTest.kt",
+      "+++ b/app/src/test/java/com/demo/ScopedTest.kt",
+      "@@ -4,0 +4,1 @@",
+      "+        println(token)",
+      "@@ -11,0 +11,1 @@",
+      "+        println(value)",
+      "@@ -14,0 +14,1 @@",
+      "+        println(cleared)",
+      "@@ -18,0 +18,1 @@",
+      "+        File(q).readText()",
+      "@@ -21,0 +21,1 @@",
+      "+        println(token)"
+    ].join("\n");
+    const scopedAudit = auditDiff({
+      entries: parseUnifiedDiff(scopedDiff),
+      readFile: () => scopedFile
+    });
+    assert.deepEqual(
+      scopedAudit.blockers.map((b) => [b.rule, b.line]),
+      [
+        ["TEST_SECRET_LEAK_PRINT", 4],
+        ["TEST_SECRET_LEAK_PRINT", 11],
+        ["TEST_SECRET_FILE_READ", 18]
+      ]
+    );
+
+    const gradleFile = [
+      'val apiKey = project.findProperty("apiKey")',
+      "println(apiKey)"
+    ].join("\n");
+    const gradleDiff = [
+      "diff --git a/app/build.gradle.kts b/app/build.gradle.kts",
+      "--- a/app/build.gradle.kts",
+      "+++ b/app/build.gradle.kts",
+      "@@ -2,0 +2,1 @@",
+      "+println(apiKey)"
+    ].join("\n");
+    const gradleAudit = auditDiff({
+      entries: parseUnifiedDiff(gradleDiff),
+      readFile: () => gradleFile
+    });
+    assert.deepEqual(
+      gradleAudit.blockers.map((b) => [b.rule, b.line]),
+      [["GRADLE_SECRET_LEAK_PRINT", 2]]
+    );
+
+    // 6. Multi-line statements across print, File().readText(), and URL().readText()
+    const multilineDiff = [
+      "diff --git a/app/src/test/java/com/demo/MultiTest.kt b/app/src/test/java/com/demo/MultiTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/MultiTest.kt",
+      "@@ -0,0 +1,6 @@",
+      "+println(",
+      '+    System.getenv("TOKEN")',
+      "+)",
+      "+File(",
+      '+    "local.properties"',
+      "+).readText()",
+      "diff --git a/app/build.gradle.kts b/app/build.gradle.kts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/build.gradle.kts",
+      "@@ -0,0 +1,5 @@",
+      "+println(",
+      '+    project.findProperty("apiKey")',
+      "+)",
+      '+URL("https://example.invalid")',
+      "+    .readText()"
+    ].join("\n");
+    const multilineAudit = auditDiff({ entries: parseUnifiedDiff(multilineDiff) });
+    assert.deepEqual(
+      multilineAudit.blockers.map((b) => b.rule),
+      [
+        "TEST_SECRET_LEAK_PRINT",
+        "TEST_SECRET_FILE_READ",
+        "GRADLE_SECRET_LEAK_PRINT",
+        "GRADLE_BUILD_NETWORK_CALL"
+      ]
+    );
+
+    // 7. buildSrc/src/main/.../*Test.kt must remain audited by GRADLE_BUILD_NETWORK_CALL,
+    //    while src/functionalTest/ & src/integrationTest/ remain excluded as tests
+    const buildSrcMainTestDiff = [
+      "diff --git a/buildSrc/src/main/kotlin/SetupTest.kt b/buildSrc/src/main/kotlin/SetupTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/buildSrc/src/main/kotlin/SetupTest.kt",
+      "@@ -0,0 +1,2 @@",
+      '+val body = URL("https://example.invalid").readText()',
+      "+val client = OkHttpClient()",
+      "diff --git a/buildSrc/src/functionalTest/kotlin/PluginFuncTest.kt b/buildSrc/src/functionalTest/kotlin/PluginFuncTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/buildSrc/src/functionalTest/kotlin/PluginFuncTest.kt",
+      "@@ -0,0 +1,1 @@",
+      "+val client = OkHttpClient()",
+      "diff --git a/buildSrc/src/integrationTest/kotlin/PluginIntTest.kt b/buildSrc/src/integrationTest/kotlin/PluginIntTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/buildSrc/src/integrationTest/kotlin/PluginIntTest.kt",
+      "@@ -0,0 +1,1 @@",
+      "+val client = OkHttpClient()"
+    ].join("\n");
+    const buildSrcMainTestAudit = auditDiff({ entries: parseUnifiedDiff(buildSrcMainTestDiff) });
+    assert.deepEqual(
+      buildSrcMainTestAudit.blockers.map((b) => [b.rule, b.file, b.line]),
+      [
+        ["GRADLE_BUILD_NETWORK_CALL", "buildSrc/src/main/kotlin/SetupTest.kt", 1],
+        ["GRADLE_BUILD_NETWORK_CALL", "buildSrc/src/main/kotlin/SetupTest.kt", 2]
+      ]
+    );
+
+    // 8. Single-line `{ ... }` blocks and multi-function lines must scope taint inline without leaking across siblings
+    const inlineScopeDiff = [
+      "diff --git a/app/src/test/java/com/demo/InlineScopeTest.kt b/app/src/test/java/com/demo/InlineScopeTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/InlineScopeTest.kt",
+      "@@ -0,0 +1,1 @@",
+      '+fun first() { val r = System.getenv("TOKEN") } fun second() { val r = "ok"; println(r) }',
+      "diff --git a/app/src/test/java/com/demo/SingleLineLeakScopeTest.kt b/app/src/test/java/com/demo/SingleLineLeakScopeTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/SingleLineLeakScopeTest.kt",
+      "@@ -0,0 +1,4 @@",
+      '+fun first() { val r = System.getenv("TOKEN") }',
+      "+fun second() {",
+      "+    println(r)",
+      "+}"
+    ].join("\n");
+    const inlineScopeAudit = auditDiff({ entries: parseUnifiedDiff(inlineScopeDiff) });
+    assert.deepEqual(inlineScopeAudit.blockers, []);
+  });
+
   test("ai-context-exclusion templates exclude profiler binaries and android-cli stays compact with valid references", () => {
     const aiexclude = fs.readFileSync(
       path.join(REPO_ROOT, ".agents/skills/ai-context-exclusion/references/aiexclude.template"),

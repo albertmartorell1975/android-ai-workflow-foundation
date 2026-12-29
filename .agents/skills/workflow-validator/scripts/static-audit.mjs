@@ -482,28 +482,383 @@ function computePitestTargets(entries, readFile, repoDir) {
   }));
 }
 
-function isPureStaticPrintCall(lineText) {
-  // Match parenthesized print/logger call with a single static literal argument (no `$` interpolation, no `+`, no extra args)
-  const parenMatch = lineText.match(
-    /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info)|System\.(?:out|err)\.print(?:ln)?|Log\.(?:d|i|e|w|v|wtf))\s*\((.*)\)\s*;?\s*(?:\/\/.*)?$/i
-  );
-  if (parenMatch) {
-    const inner = parenMatch[1].trim();
-    // Allow optional static tag first argument for Android Log.*("TAG", "static msg")
-    const parts = inner.match(/^"(?:\\.|[^"\\$])*"(?:\s*,\s*"(?:\\.|[^"\\$])*")?$/) ||
-      inner.match(/^'(?:\\.|[^'\\])*'(?:\s*,\s*'(?:\\.|[^'\\])*')?$/);
-    return Boolean(parts);
+function isInsideStringAt(text, targetIdx) {
+  let quote = null;
+  for (let i = 0; i < targetIdx && i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
   }
-  // Match Groovy paren-less print/logger call with a single static string literal
-  const groovyMatch = lineText.match(
-    /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info))\s+(.+?)\s*;?\s*(?:\/\/.*)?$/i
-  );
-  if (groovyMatch) {
-    const arg = groovyMatch[1].trim();
-    return /^"(?:\\.|[^"\\$])*"$/.test(arg) || /^'(?:\\.|[^'\\])*'$/.test(arg);
-  }
-  return false;
+  return quote !== null;
 }
+
+function isStaticStringLiteral(expr) {
+  const trimmed = String(expr || "").trim();
+  return /^"(?:\\.|[^"\\$])*"$/.test(trimmed) || /^'(?:\\.|[^'\\])*'$/.test(trimmed);
+}
+
+function splitTopLevelArgs(inner) {
+  const args = [];
+  let cur = "";
+  let quote = null;
+  let depth = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && i + 1 < inner.length) {
+        cur += inner[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      depth += 1;
+      cur += ch;
+      continue;
+    }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      depth -= 1;
+      cur += ch;
+      continue;
+    }
+    if (ch === "," && depth === 0) {
+      args.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) args.push(cur.trim());
+  return args;
+}
+
+function extractBalancedParenContent(text, openParenIdx) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openParenIdx; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return { content: text.slice(openParenIdx + 1, i), endIdx: i };
+      }
+    }
+  }
+  return null;
+}
+
+function stripCommentsWithState(rawLine, state) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < rawLine.length; i += 1) {
+    const ch = rawLine[i];
+    const next = rawLine[i + 1] || "";
+
+    if (state.inBlockComment) {
+      if (ch === "*" && next === "/") {
+        state.inBlockComment = false;
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < rawLine.length) {
+        out += rawLine[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      break;
+    }
+
+    if (ch === "/" && next === "*") {
+      state.inBlockComment = true;
+      out += " ";
+      i += 1;
+      continue;
+    }
+
+    out += ch;
+  }
+  return out;
+}
+
+function normalizeSecretSeparators(text) {
+  return String(text || "").replace(/\\\\/g, "/");
+}
+
+function scanUnquotedDelimiters(codeText) {
+  let parenDelta = 0;
+  let braceDelta = 0;
+  let leadingCloseBraces = 0;
+  let seenNonCloseBrace = false;
+  let quote = null;
+
+  for (let i = 0; i < codeText.length; i += 1) {
+    const ch = codeText[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < codeText.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      seenNonCloseBrace = true;
+      quote = ch;
+      continue;
+    }
+    if (!/\s/.test(ch) && ch !== "}") {
+      seenNonCloseBrace = true;
+    }
+    if (ch === "(") parenDelta += 1;
+    else if (ch === ")") parenDelta -= 1;
+    else if (ch === "{") braceDelta += 1;
+    else if (ch === "}") {
+      braceDelta -= 1;
+      if (!seenNonCloseBrace) leadingCloseBraces += 1;
+    }
+  }
+  return { parenDelta, braceDelta, leadingCloseBraces };
+}
+
+function tokenizeStatementEvents(codeText) {
+  const events = [];
+  let cur = "";
+  let quote = null;
+  let parenDepth = 0;
+
+  const flushCode = () => {
+    const trimmed = cur.trim();
+    if (trimmed) {
+      events.push({ kind: "code", text: trimmed });
+    }
+    cur = "";
+  };
+
+  for (let i = 0; i < codeText.length; i += 1) {
+    const ch = codeText[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && i + 1 < codeText.length) {
+        cur += codeText[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      cur += ch;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth -= 1;
+      cur += ch;
+      continue;
+    }
+    if (parenDepth === 0) {
+      if (ch === ";") {
+        flushCode();
+        continue;
+      }
+      if (ch === "{") {
+        flushCode();
+        events.push({ kind: "push" });
+        continue;
+      }
+      if (ch === "}") {
+        flushCode();
+        events.push({ kind: "pop" });
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  flushCode();
+  return events;
+}
+
+function buildLogicalStatements(indexedLines) {
+  const commentState = { inBlockComment: false };
+  const cleaned = indexedLines.map(({ line, text }) => ({
+    line,
+    code: stripCommentsWithState(text, commentState)
+  }));
+
+  const findNextNonEmptyCode = (fromIdx) => {
+    for (let k = fromIdx; k < cleaned.length; k += 1) {
+      const t = cleaned[k].code.trim();
+      if (t) return t;
+    }
+    return "";
+  };
+
+  const statements = [];
+  let curText = "";
+  let curLines = [];
+  let parenDepth = 0;
+
+  const flush = () => {
+    if (curText.trim()) {
+      statements.push({ text: curText.trim(), lines: curLines });
+    }
+    curText = "";
+    curLines = [];
+    parenDepth = 0;
+  };
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const { line, code } = cleaned[i];
+    const trimmed = code.trim();
+    if (!trimmed) {
+      if (curLines.length > 0 && parenDepth <= 0) {
+        const nextCode = findNextNonEmptyCode(i + 1);
+        if (!nextCode.startsWith(".") && !curText.trim().endsWith(".")) {
+          flush();
+        }
+      }
+      continue;
+    }
+
+    if (curLines.length > 0) {
+      curText += "\n" + code;
+      curLines.push(line);
+    } else {
+      curText = code;
+      curLines = [line];
+    }
+
+    parenDepth += scanUnquotedDelimiters(code).parenDelta;
+
+    if (parenDepth <= 0) {
+      const nextCode = findNextNonEmptyCode(i + 1);
+      if (!nextCode.startsWith(".") && !trimmed.endsWith(".") && !trimmed.endsWith("=")) {
+        flush();
+      }
+    }
+  }
+  flush();
+  return statements;
+}
+
+function getActiveTaintedSet(scopes) {
+  const resolved = new Map();
+  for (const frame of scopes) {
+    for (const [k, v] of frame.entries()) {
+      resolved.set(k, v);
+    }
+  }
+  const out = new Set();
+  for (const [k, v] of resolved.entries()) {
+    if (v) out.add(k);
+  }
+  return out;
+}
+
+function setScopedVar(scopes, name, isTainted, isDeclaration) {
+  if (isDeclaration) {
+    scopes[scopes.length - 1].set(name, isTainted);
+    return;
+  }
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].has(name)) {
+      scopes[i].set(name, isTainted);
+      return;
+    }
+  }
+  scopes[scopes.length - 1].set(name, isTainted);
+}
+
+const PRINT_CALL_OPEN_RE =
+  /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info)|System\.(?:out|err)\.print(?:ln)?|Log\.(?:d|i|e|w|v|wtf))\s*\(/gi;
+
+const GROOVY_PRINT_ARG_RE =
+  /\b(?:println|print|logger\.(?:lifecycle|quiet|warn|error|info))\s+(?![=(])([^;\r\n}]+)/gi;
+
+function isPureStaticPrintCall(stmtText) {
+  let foundParenCall = false;
+  PRINT_CALL_OPEN_RE.lastIndex = 0;
+  let m;
+  while ((m = PRINT_CALL_OPEN_RE.exec(stmtText)) !== null) {
+    if (isInsideStringAt(stmtText, m.index)) continue;
+    foundParenCall = true;
+    const openIdx = m.index + m[0].length - 1;
+    const balanced = extractBalancedParenContent(stmtText, openIdx);
+    if (!balanced) return false;
+    const args = splitTopLevelArgs(balanced.content);
+    if (args.length === 0 || args.length > 2) return false;
+    if (args.length === 2 && !/\bLog\.(?:d|i|e|w|v|wtf)\s*\($/i.test(m[0])) return false;
+    if (!args.every(isStaticStringLiteral)) return false;
+  }
+
+  let foundGroovyCall = false;
+  GROOVY_PRINT_ARG_RE.lastIndex = 0;
+  let gm;
+  while ((gm = GROOVY_PRINT_ARG_RE.exec(stmtText)) !== null) {
+    if (isInsideStringAt(stmtText, gm.index)) continue;
+    foundGroovyCall = true;
+    if (!isStaticStringLiteral(gm[1])) return false;
+  }
+
+  return foundParenCall || foundGroovyCall;
+}
+
+const DECL_ASSIGN_RE =
+  /\b(?:val|var|def|(?:final\s+)?(?:String|File|Path|Any|Object|Properties))\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=(?!=)\s*([\s\S]+)$/;
+
+const BARE_REASSIGN_RE =
+  /^(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*([\s\S]+)$/;
 
 function lineReferencesTaintedVar(lineText, varSet) {
   if (!varSet || varSet.size === 0) return false;
@@ -571,16 +926,17 @@ export function auditDiff({
     const isJava = lower.endsWith(".java");
     const isCode = isKotlin || isJava;
     const isMainSource = /(?:^|\/)src\/main\//.test(lower);
-    const isTestSource = /(?:^|\/)src\/test\//.test(lower) || lower.endsWith("test.kt");
+    const isTestSource =
+      /(?:^|\/)src\/test\//.test(lower) || (!isMainSource && lower.endsWith("test.kt"));
     const isAnyTestSource =
       isTestSource ||
-      /(?:^|\/)src\/(?:test|androidtest)[a-z0-9_]*\//.test(lower) ||
-      /test\.(?:kt|java)$/.test(lower);
+      /(?:^|\/)src\/(?:test|androidtest|functionaltest|integrationtest)[a-z0-9_]*\//.test(lower) ||
+      (!isMainSource && /test\.(?:kt|java)$/.test(lower));
     const isGroovyGradle = lower.endsWith(".gradle");
     const isGradleBuildScript =
       isGroovyGradle ||
       lower.endsWith(".gradle.kts") ||
-      /(?:^|\/)(?:buildsrc|build-logic|gradle\/plugins)\/.*\.(?:kt|java)$/.test(lower);
+      (/(?:^|\/)(?:buildsrc|build-logic|gradle\/plugins)\/.*\.(?:kt|java)$/.test(lower) && !isAnyTestSource);
     const isDomainOrUseCases =
       /(?:^|\/)(?:domain|usecases)\/src\/main\//.test(lower);
     const isDataMain = /(?:^|\/)data\/src\/main\//.test(lower);
@@ -612,7 +968,7 @@ export function auditDiff({
       });
     }
 
-    const fullContent = isCode ? readFile(file) : null;
+    const fullContent = isCode || isGradleBuildScript ? readFile(file) : null;
     const fullLines = typeof fullContent === "string" ? fullContent.split(/\r?\n/) : [];
     const fileHasSuspend = typeof fullContent === "string" && /\bsuspend\s+fun\b/.test(fullContent);
     const fileHasSingleton = typeof fullContent === "string" && /@Singleton\b/.test(fullContent);
@@ -644,107 +1000,163 @@ export function auditDiff({
     }
 
     let addedTestsInFile = 0;
-    const taintedSecretVars = new Set();
-    const taintedPathVars = new Set();
+
+    // Indirect child-process secret leakage & build-time network guards (logical multi-line statements + scoped taint tracking)
+    if (isGradleBuildScript || isAnyTestSource) {
+      const addedLineSet = new Set(entry.addedLines.map((al) => al.line));
+      const auditLines =
+        fullLines.length > 0
+          ? fullLines.map((text, idx) => ({ line: idx + 1, text }))
+          : entry.addedLines;
+      const logicalStatements = buildLogicalStatements(auditLines);
+      const secretScopes = [new Map()];
+      const pathScopes = [new Map()];
+
+      const popFrames = (count) => {
+        for (let p = 0; p < count; p += 1) {
+          if (secretScopes.length > 1) secretScopes.pop();
+          if (pathScopes.length > 1) pathScopes.pop();
+        }
+      };
+
+      const pushFrames = (count) => {
+        for (let p = 0; p < count; p += 1) {
+          secretScopes.push(new Map());
+          pathScopes.push(new Map());
+        }
+      };
+
+      for (const stmt of logicalStatements) {
+        const firstAddedLine = stmt.lines.find((ln) => addedLineSet.has(ln));
+        const shouldReport = firstAddedLine !== undefined;
+        const events = tokenizeStatementEvents(stmt.text);
+
+        for (const ev of events) {
+          if (ev.kind === "push") {
+            pushFrames(1);
+            continue;
+          }
+          if (ev.kind === "pop") {
+            popFrames(1);
+            continue;
+          }
+          const subText = ev.text;
+          if (!subText) continue;
+
+          const activeSecretVars = getActiveTaintedSet(secretScopes);
+          const activePathVars = getActiveTaintedSet(pathScopes);
+
+          // Check secret/path rules on this sub-statement before updating taint (so RHS references see prior state)
+          const normSubText = normalizeSecretSeparators(subText);
+          if (shouldReport && isGradleBuildScript) {
+            const isPrintStmt =
+              PRINT_CALL_PAREN_RE.test(subText) ||
+              (isGroovyGradle && GROOVY_PRINT_NO_PAREN_RE.test(subText));
+            if (
+              isPrintStmt &&
+              !isPureStaticPrintCall(subText) &&
+              (GRADLE_SECRET_EXPR_RE.test(normSubText) ||
+                lineReferencesTaintedVar(subText, activeSecretVars))
+            ) {
+              blockers.push({
+                rule: "GRADLE_SECRET_LEAK_PRINT",
+                file,
+                line: firstAddedLine,
+                message: "Indirect secret leakage guard: Gradle build script prints/logs sensitive properties or environment values to stdout."
+              });
+            }
+            if (
+              /(?:\.openConnection\s*\(|\bURL\s*\([^)]*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\.toURL\s*\(\s*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\bHttpURLConnection\b|\bHttpClient\.new(?:HttpClient|Builder)\s*\(|\bOkHttpClient\s*\(|\b(?:java\.net\.)?Socket\s*\()/i.test(subText)
+            ) {
+              blockers.push({
+                rule: "GRADLE_BUILD_NETWORK_CALL",
+                file,
+                line: firstAddedLine,
+                message: "Build-time exfiltration guard: arbitrary outbound JVM network call added in Gradle build script."
+              });
+            }
+            if (NON_GRADLE_HOST_CRED_RE.test(normSubText)) {
+              blockers.push({
+                rule: "GRADLE_SECRET_FILE_READ",
+                file,
+                line: firstAddedLine,
+                message: "Indirect secret leakage guard: Gradle build script references developer-machine credentials outside Gradle."
+              });
+            } else if (/(?:\.gradle[\\/]gradle\.properties|(?<![a-z0-9_.-])\.env(?:\.(?!(?:example|sample|template)\b)[a-z0-9_.-]+)?(?![a-z0-9_.-]))/i.test(normSubText)) {
+              warnings.push({
+                rule: "GRADLE_SENSITIVE_FILE_READ",
+                file,
+                line: firstAddedLine,
+                message: "Gradle script references `~/.gradle/gradle.properties` or `.env*`; verify no host secrets are read or echoed during build."
+              });
+            }
+          }
+
+          if (shouldReport && isAnyTestSource) {
+            if (
+              PRINT_CALL_PAREN_RE.test(subText) &&
+              !isPureStaticPrintCall(subText) &&
+              (TEST_SECRET_EXPR_RE.test(normSubText) ||
+                lineReferencesTaintedVar(subText, activeSecretVars))
+            ) {
+              blockers.push({
+                rule: "TEST_SECRET_LEAK_PRINT",
+                file,
+                line: firstAddedLine,
+                message: "Indirect secret leakage guard: test prints/logs BuildConfig secrets, environment variables, or local secret files to stdout."
+              });
+            }
+            if (
+              FILE_READ_CALL_RE.test(subText) &&
+              (SECRET_FILE_PATH_RE.test(normSubText) ||
+                lineReferencesTaintedVar(subText, activePathVars))
+            ) {
+              blockers.push({
+                rule: "TEST_SECRET_FILE_READ",
+                file,
+                line: firstAddedLine,
+                message: "Indirect secret leakage guard: test reads local or developer-machine secret files directly from disk."
+              });
+            }
+          }
+
+          // Update scoped taint for both declarations and bare reassignments
+          const declMatch = subText.match(DECL_ASSIGN_RE);
+          const bareMatch = !declMatch ? subText.match(BARE_REASSIGN_RE) : null;
+          const assignMatch = declMatch || bareMatch;
+          if (assignMatch) {
+            const varName = assignMatch[1];
+            const rhs = assignMatch[2].trim();
+            const normRhs = normalizeSecretSeparators(rhs);
+            const isDecl = Boolean(declMatch);
+            const secretTainted =
+              SECRET_VALUE_SOURCE_RE.test(rhs) ||
+              (FILE_READ_CALL_RE.test(rhs) &&
+                (SECRET_FILE_PATH_RE.test(normRhs) ||
+                  lineReferencesTaintedVar(rhs, activePathVars))) ||
+              lineReferencesTaintedVar(rhs, activeSecretVars);
+            const pathTainted =
+              SECRET_FILE_PATH_RE.test(normRhs) ||
+              lineReferencesTaintedVar(rhs, activePathVars);
+
+            if (isDecl || secretTainted || activeSecretVars.has(varName)) {
+              setScopedVar(secretScopes, varName, secretTainted, isDecl);
+            }
+            if (isDecl || pathTainted || activePathVars.has(varName)) {
+              setScopedVar(pathScopes, varName, pathTainted, isDecl);
+            }
+          }
+        }
+      }
+    }
 
     for (const { line, text } of entry.addedLines) {
       const trimmed = text.trim();
 
       // Skip single-line comments for code-pattern checks
       const isLineComment = trimmed.startsWith("//");
-      const isCommentLike = isLineComment || trimmed.startsWith("*") || trimmed.startsWith("/*");
 
       // --- BLOCKERS (strictly on added/modified diff lines) ---
-
-      // Track local variable assignments holding secret expressions or secret file paths across added lines
-      if ((isGradleBuildScript || isAnyTestSource) && !isCommentLike) {
-        const assignMatch = text.match(
-          /\b(?:val|var|def|(?:final\s+)?(?:String|File|Path|Any|Object|Properties))\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(.+)$/
-        );
-        if (assignMatch) {
-          const varName = assignMatch[1];
-          const rhs = assignMatch[2];
-          if (
-            SECRET_VALUE_SOURCE_RE.test(rhs) ||
-            (FILE_READ_CALL_RE.test(rhs) && SECRET_FILE_PATH_RE.test(rhs)) ||
-            lineReferencesTaintedVar(rhs, taintedSecretVars)
-          ) {
-            taintedSecretVars.add(varName);
-          }
-          if (SECRET_FILE_PATH_RE.test(rhs)) {
-            taintedPathVars.add(varName);
-          }
-        }
-      }
-
-      // Indirect child-process secret leakage & build-time network guards (Gradle scripts & tests)
-      if (isGradleBuildScript && !isCommentLike) {
-        const isPrintLine =
-          PRINT_CALL_PAREN_RE.test(text) || (isGroovyGradle && GROOVY_PRINT_NO_PAREN_RE.test(text));
-        if (
-          isPrintLine &&
-          !isPureStaticPrintCall(text) &&
-          (GRADLE_SECRET_EXPR_RE.test(text) || lineReferencesTaintedVar(text, taintedSecretVars))
-        ) {
-          blockers.push({
-            rule: "GRADLE_SECRET_LEAK_PRINT",
-            file,
-            line,
-            message: "Indirect secret leakage guard: Gradle build script prints/logs sensitive properties or environment values to stdout."
-          });
-        }
-        if (
-          /(?:\.openConnection\s*\(|\bURL\s*\([^)]*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\.toURL\s*\(\s*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\bHttpURLConnection\b|\bHttpClient\.new(?:HttpClient|Builder)\s*\(|\bOkHttpClient\s*\(|\b(?:java\.net\.)?Socket\s*\()/i.test(text)
-        ) {
-          blockers.push({
-            rule: "GRADLE_BUILD_NETWORK_CALL",
-            file,
-            line,
-            message: "Build-time exfiltration guard: arbitrary outbound JVM network call added in Gradle build script."
-          });
-        }
-        if (NON_GRADLE_HOST_CRED_RE.test(text)) {
-          blockers.push({
-            rule: "GRADLE_SECRET_FILE_READ",
-            file,
-            line,
-            message: "Indirect secret leakage guard: Gradle build script references developer-machine credentials outside Gradle."
-          });
-        } else if (/(?:\.gradle[\\/]gradle\.properties|(?<![a-z0-9_.-])\.env(?:\.(?!(?:example|sample|template)\b)[a-z0-9_.-]+)?(?![a-z0-9_.-]))/i.test(text)) {
-          warnings.push({
-            rule: "GRADLE_SENSITIVE_FILE_READ",
-            file,
-            line,
-            message: "Gradle script references `~/.gradle/gradle.properties` or `.env*`; verify no host secrets are read or echoed during build."
-          });
-        }
-      }
-
-      if (isAnyTestSource && !isCommentLike) {
-        if (
-          PRINT_CALL_PAREN_RE.test(text) &&
-          !isPureStaticPrintCall(text) &&
-          (TEST_SECRET_EXPR_RE.test(text) || lineReferencesTaintedVar(text, taintedSecretVars))
-        ) {
-          blockers.push({
-            rule: "TEST_SECRET_LEAK_PRINT",
-            file,
-            line,
-            message: "Indirect secret leakage guard: test prints/logs BuildConfig secrets, environment variables, or local secret files to stdout."
-          });
-        }
-        if (
-          FILE_READ_CALL_RE.test(text) &&
-          (SECRET_FILE_PATH_RE.test(text) || lineReferencesTaintedVar(text, taintedPathVars))
-        ) {
-          blockers.push({
-            rule: "TEST_SECRET_FILE_READ",
-            file,
-            line,
-            message: "Indirect secret leakage guard: test reads local or developer-machine secret files directly from disk."
-          });
-        }
-      }
 
       if (isCode && isDomainOrUseCases && !isLineComment) {
         if (/^\s*import\s+(?:android\.|androidx\.|retrofit2\.)/.test(text)) {
