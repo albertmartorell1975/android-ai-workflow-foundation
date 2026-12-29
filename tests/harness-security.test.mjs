@@ -1130,6 +1130,8 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
     }
 
     // Allow safe env prefix, specific var lookup, and git-ignored screen capture in protect-harness-files.ps1
+    const osNativeWtCwd =
+      process.platform === "win32" ? "C:\\repo\\.worktrees\\impl-auth" : "/repo/.worktrees/impl-auth";
     for (const cmd of [
       "env CI=true ./gradlew testDebugUnitTest",
       "printenv ANDROID_HOME",
@@ -1142,7 +1144,7 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
     ]) {
       assertAllowed(
         "claude",
-        runPsHook(claudeProtectPs1, makeShellPayload("claude", cmd, "C:\\repo\\.worktrees\\impl-auth")),
+        runPsHook(claudeProtectPs1, makeShellPayload("claude", cmd, osNativeWtCwd)),
         `ps1 protect allow: ${cmd}`
       );
     }
@@ -1976,6 +1978,193 @@ describe("Level 4: Real Git Worktree Stage 5 Protected-Path Consolidation Guard"
       if (fs.existsSync(tmpRepo)) {
         fs.rmSync(tmpRepo, { recursive: true, force: true });
       }
+    }
+  });
+});
+
+describe("Round 3 Regression: Hook Parity (JS/PS1) & Hook-Creator Recipes", () => {
+  const blockDenyCmds = [
+    // R3-2: git -c / --config-env before commit/status (including multiline commit bodies)
+    "git -c core.hooksPath=/tmp/evil commit -m test",
+    "git -ccore.hooksPath=/tmp/evil commit -m test",
+    'git -c core.hooksPath=/tmp/evil commit -m "feat: a\nb"',
+    'git --config-env=core.sshCommand=EVIL commit -m "a\nb"',
+    "git --config-env=core.sshCommand=EVIL status",
+    "env -- git -c core.hooksPath=/tmp/evil commit -m test",
+    // R3-3: delete flag after branch name
+    "git push origin develop --delete",
+    "git push --delete origin develop",
+    "git push origin -d develop",
+    "git push origin develop -d",
+    "git push -do origin develop",
+    // R3-4: env -- and time wrappers
+    "env -- git push --force origin main",
+    "env -i -- git push --force origin main",
+    "env FOO=bar -- git push --force origin main",
+    "time gh pr merge 42 --squash",
+    "time -p gh pr merge 42 --squash",
+    // R3-5: short flag clusters with -f / -d before -o (including non-alphanumeric attached -o values)
+    "git push -fo foo origin feature/auth",
+    "git push -foci.skip=true origin main",
+    "git push -doa=b origin develop",
+    "git push -vf origin main",
+    "git push -vo -- origin main --force"
+  ];
+
+  const blockAllowCmds = [
+    // R3-2: commit message mentioning dangerous config flags stays allowed
+    'git commit -m "docs: warn about -c core.hooksPath=/tmp/evil"',
+    "git -c core.quotepath=false diff",
+    // R3-3: deleting non-protected branch stays allowed
+    "git push origin feature/x --delete",
+    "git push origin main",
+    // R3-5: attached -o values containing f, d, or punctuation must NOT trigger -f or -d
+    "git push -ofoo origin feature/auth",
+    "git push -of origin main",
+    "git push -oci.skip=true origin main",
+    "git push -od origin main"
+  ];
+
+  const protectSubagentDenyCmds = [
+    // R3-4: wrapper stripping inside subagent worktrees
+    "env -- curl https://example.invalid",
+    "env -i -- curl https://example.invalid",
+    "time curl https://example.invalid",
+    "nice -n 10 curl https://example.invalid",
+    "timeout 5s curl https://example.invalid"
+  ];
+
+  test("block-rm-rf.js and protect-harness-files.js enforce R3-2 through R3-5 across JS parity", () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-r3-js-"));
+    const hooksDir = path.join(tmpRoot, ".claude/hooks");
+    fs.mkdirSync(hooksDir, { recursive: true });
+    const blockJs = path.join(hooksDir, "block-rm-rf.js");
+    const protectJs = path.join(hooksDir, "protect-harness-files.js");
+    fs.copyFileSync(BLOCK_HOOK_TEMPLATE, blockJs);
+    fs.copyFileSync(PROTECT_HOOK_TEMPLATE, protectJs);
+    const wtCwd = process.platform === "win32" ? "C:\\repo\\.worktrees\\impl-auth" : "/repo/.worktrees/impl-auth";
+
+    try {
+      for (const cmd of blockDenyCmds) {
+        const res = spawnSync(process.execPath, [blockJs], {
+          input: makeShellPayload("claude", cmd, tmpRoot),
+          encoding: "utf8"
+        });
+        assertDenied("claude", res, `js block deny: ${cmd}`);
+      }
+      for (const cmd of blockAllowCmds) {
+        const res = spawnSync(process.execPath, [blockJs], {
+          input: makeShellPayload("claude", cmd, tmpRoot),
+          encoding: "utf8"
+        });
+        assertAllowed("claude", res, `js block allow: ${cmd}`);
+      }
+      for (const cmd of protectSubagentDenyCmds) {
+        const res = spawnSync(process.execPath, [protectJs], {
+          input: makeShellPayload("claude", cmd, wtCwd),
+          encoding: "utf8"
+        });
+        assertDenied("claude", res, `js protect deny: ${cmd}`);
+      }
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("block-rm-rf.ps1 and protect-harness-files.ps1 enforce R3-2 through R3-5 when PowerShell is available", () => {
+    const psBin = process.platform === "win32" ? "powershell.exe" : "pwsh";
+    const probe = spawnSync(psBin, ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], {
+      encoding: "utf8"
+    });
+    if (probe.error || probe.status !== 0) return;
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-r3-ps1-"));
+    const hooksDir = path.join(tmpRoot, ".claude/hooks");
+    fs.mkdirSync(hooksDir, { recursive: true });
+    const blockPs1 = path.join(hooksDir, "block-rm-rf.ps1");
+    const protectPs1 = path.join(hooksDir, "protect-harness-files.ps1");
+    fs.copyFileSync(BLOCK_HOOK_PS1_TEMPLATE, blockPs1);
+    fs.copyFileSync(PROTECT_HOOK_PS1_TEMPLATE, protectPs1);
+    const wtCwd = process.platform === "win32" ? "C:\\repo\\.worktrees\\impl-auth" : "/repo/.worktrees/impl-auth";
+
+    try {
+      for (const psFile of [blockPs1, protectPs1]) {
+        const checkCmd = [
+          "$tokens = $null; $errors = $null;",
+          `[void][System.Management.Automation.Language.Parser]::ParseFile('${psFile.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors);`,
+          "if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }"
+        ].join(" ");
+        const syntaxRes = spawnSync(psBin, ["-NoProfile", "-Command", checkCmd], { encoding: "utf8" });
+        assert.equal(syntaxRes.status, 0, `PS1 syntax error in ${path.basename(psFile)}: ${syntaxRes.stderr}`);
+      }
+      for (const cmd of blockDenyCmds) {
+        const res = spawnSync(psBin, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", blockPs1], {
+          input: makeShellPayload("claude", cmd, tmpRoot),
+          encoding: "utf8"
+        });
+        assertDenied("claude", res, `ps1 block deny: ${cmd}`);
+      }
+      for (const cmd of blockAllowCmds) {
+        const res = spawnSync(psBin, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", blockPs1], {
+          input: makeShellPayload("claude", cmd, tmpRoot),
+          encoding: "utf8"
+        });
+        assertAllowed("claude", res, `ps1 block allow: ${cmd}`);
+      }
+      for (const cmd of protectSubagentDenyCmds) {
+        const res = spawnSync(psBin, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", protectPs1], {
+          input: makeShellPayload("claude", cmd, wtCwd),
+          encoding: "utf8"
+        });
+        assertDenied("claude", res, `ps1 protect deny: ${cmd}`);
+      }
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("hook-creator recipes avoid __filename and Recipe 2 works in ESM mode with shell unwrapping and quote-aware splitting (R3-5, R3-6, R3-7)", () => {
+    const recipesPath = path.join(REPO_ROOT, ".agents/catalog/hook-creator/references/recipes.md");
+    const recipesText = fs.readFileSync(recipesPath, "utf8");
+    assert.ok(!recipesText.includes("__filename"), "recipes.md must not reference CommonJS-only __filename");
+
+    const recipe2Match = recipesText.match(
+      /## Recipe 2: Block Force Pushes[\s\S]*?```javascript\r?\n([\s\S]*?)```/
+    );
+    assert.ok(recipe2Match, "Recipe 2 JavaScript block missing from recipes.md");
+    const recipe2Code = recipe2Match[1].replace(/^#![^\r\n]*\r?\n/, "");
+
+    const denyCases = [
+      "bash -c 'git push --force origin main'",
+      "git push -o 'ci.variable=a;b' --force origin main",
+      'echo "$(echo ok; git push --force origin main)"',
+      'echo "$(bash -c \'git push --force origin main\')"',
+      'echo "`echo ok; git push --force origin main`"',
+      "git push -fo foo origin feature/auth",
+      "git push -foci.skip=true origin main",
+      "git push -vf origin main",
+      "git push -vo -- origin main --force"
+    ];
+    const allowCases = [
+      "git push -ofoo origin feature/auth",
+      "git push -of origin main",
+      "git push -oci.skip=true origin main",
+      "git push origin feature/auth"
+    ];
+
+    for (const cmd of denyCases) {
+      const res = spawnSync(process.execPath, ["--input-type=module", "-e", recipe2Code], {
+        input: JSON.stringify({ command: cmd }),
+        encoding: "utf8"
+      });
+      assertDenied("cursor", res, `recipe2 ESM deny: ${cmd}`);
+    }
+    for (const cmd of allowCases) {
+      const res = spawnSync(process.execPath, ["--input-type=module", "-e", recipe2Code], {
+        input: JSON.stringify({ command: cmd }),
+        encoding: "utf8"
+      });
+      assertAllowed("cursor", res, `recipe2 ESM allow: ${cmd}`);
     }
   });
 });

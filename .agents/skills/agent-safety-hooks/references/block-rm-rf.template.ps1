@@ -149,7 +149,7 @@ if ([string]::IsNullOrWhiteSpace($command)) {
 }
 
 # Strictly linear O(n) wrapper prefix (no nested ambiguous quantifiers)
-$wrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\s+)*'
+$wrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|\\?(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+-[i0]|\s+-u\s+\S+)?|nice(?:\s+-n\s+-?\d+)?|stdbuf(?:\s+-[ioe]\S+)?|timeout(?:\s+\d+[smhd]?)?|time(?:\s+-p)?|builtin|exec|busybox|xargs)|if|then|elif|else|do|--)\s+)*'
 $shellWrapperPrefix = "^[\s({]*${wrapperTokens}(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w.-]+[\\/])+)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\s+[""'``]?[\s({]*)*${wrapperTokens}"
 $gitGlobalOpts = '(?:(?:-[Cc](?:\s+|(?=\S))(?:"[^"]*"|''[^'']*''|\S+)|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path|attr-source|list-cmds)(?:=|\s+)(?:"[^"]*"|''[^'']*''|\S+)|--(?:no-pager|bare|literal-pathspecs|no-optional-locks|paginate|no-advice|no-replace-objects|no-lazy-fetch|exec-path|html-path|man-path|info-path)|-[pP])\s+)*'
 $binPathPrefix = '(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:[\\/](?:[^"''`\\/]+[\\/])+)?|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?)?'
@@ -163,7 +163,7 @@ $ghCmdRe = "(?i)${shellWrapperPrefix}${ghBinPrefix}(?:\s+(.*))?$"
 $gcloudCmdRe = "(?i)${shellWrapperPrefix}${binPathPrefix}gcloud(?:\.exe|\.cmd|\.bat)?[""']?(?:\s+(.*))?$"
 $macosSecurityCmdRe = "(?i)${shellWrapperPrefix}${binPathPrefix}security[""']?(?:\s+(.*))?$"
 $gpgExportSecretRe = "(?i)${shellWrapperPrefix}${binPathPrefix}gpg2?(?:\.exe)?[""']?\b[^;|&`n]*--export-secret-(?:keys?|subkeys)\b"
-$gitDangerousInlineConfigRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\b[^;|&`n]*(?:^|\s)(?:-c(?:\s+|(?=\S))|--config-env(?:=|\s+))[""']?(?:core\.(?:hookspath|fsmonitor|sshcommand)|credential(?:\.[^=\s""']+)?\.helper)[""']?\s*="
+$gitPrefixAndArgsRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+([\s\S]*)$"
 $gitConfigCmdRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+${gitGlobalOpts}config\b(.*)$"
 $dangerousGitConfigKeyRe = '(?i)^(?:core\.(?:hookspath|fsmonitor|sshcommand)|credential(?:\.[^=\s"'']+)?\.helper)$'
 $gitPushCmdRe = "(?i)${shellWrapperPrefix}${gitBinPrefix}\s+${gitGlobalOpts}push\b(.*)$"
@@ -694,8 +694,40 @@ function Test-BlockedExternalCliSegment {
 
 function Test-DangerousGitConfig {
     param([string]$Seg)
-    if ($Seg -match $gitDangerousInlineConfigRe) {
-        return "Blocked by Android AI Workflow Foundation safety hook: Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
+    if ($Seg -match $gitPrefixAndArgsRe) {
+        $gTokens = Get-ShellTokens -ArgsText $Matches[1]
+        $gitGlobalValFlags = '^(?:-C|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--attr-source|--list-cmds)$'
+        for ($gi = 0; $gi -lt $gTokens.Count; $gi++) {
+            $gt = $gTokens[$gi]
+            if ($gt -eq "--") { break }
+            if (($gt -ceq "-c") -or ($gt.StartsWith("-c", [System.StringComparison]::Ordinal) -and $gt.Length -gt 2)) {
+                $cfgSpec = if ($gt -ceq "-c") { if (($gi + 1) -lt $gTokens.Count) { $gTokens[$gi + 1] } else { "" } } else { $gt.Substring(2) }
+                if ($gt -ceq "-c") { $gi++ }
+                $eqIdx = $cfgSpec.IndexOf("=")
+                $key = if ($eqIdx -ge 0) { $cfgSpec.Substring(0, $eqIdx) } else { $cfgSpec }
+                $key = $key.Trim()
+                if ($key -match $dangerousGitConfigKeyRe) {
+                    return "Blocked by Android AI Workflow Foundation safety hook: Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
+                }
+                continue
+            }
+            if (($gt -ceq "--config-env") -or ($gt.StartsWith("--config-env=", [System.StringComparison]::OrdinalIgnoreCase))) {
+                $cfgSpec = if ($gt -ceq "--config-env") { if (($gi + 1) -lt $gTokens.Count) { $gTokens[$gi + 1] } else { "" } } else { $gt.Substring("--config-env=".Length) }
+                if ($gt -ceq "--config-env") { $gi++ }
+                $eqIdx = $cfgSpec.IndexOf("=")
+                $key = if ($eqIdx -ge 0) { $cfgSpec.Substring(0, $eqIdx) } else { $cfgSpec }
+                $key = $key.Trim()
+                if ($key -match $dangerousGitConfigKeyRe) {
+                    return "Blocked by Android AI Workflow Foundation safety hook: Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
+                }
+                continue
+            }
+            if ($gt.StartsWith("-")) {
+                if ((-not $gt.Contains("=")) -and ($gt -cmatch $gitGlobalValFlags)) { $gi++ }
+                continue
+            }
+            break
+        }
     }
     if (-not ($Seg -match $gitConfigCmdRe)) {
         return $null
@@ -937,6 +969,11 @@ function Test-CommandSafety {
         $trimmed = $seg.Trim()
         if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
 
+        # 4b. Dangerous Git config persistence/execution overrides (must run BEFORE safe-metadata skip
+        # so `git -c core.hooksPath=/tmp/evil commit -m test` is denied while commit message text stays safe)
+        $gitConfigBlock = Test-DangerousGitConfig -Seg $trimmed
+        if (-not [string]::IsNullOrWhiteSpace($gitConfigBlock)) { return $gitConfigBlock }
+
         if (Test-GitSafeMetadataSegment -Seg $trimmed) { continue }
 
         if ($Depth -lt 2) {
@@ -987,16 +1024,13 @@ function Test-CommandSafety {
         $externalCliBlock = Test-BlockedExternalCliSegment -Seg $trimmed
         if (-not [string]::IsNullOrWhiteSpace($externalCliBlock)) { return $externalCliBlock }
 
-        # 4b. Dangerous Git config persistence/execution overrides
-        $gitConfigBlock = Test-DangerousGitConfig -Seg $trimmed
-        if (-not [string]::IsNullOrWhiteSpace($gitConfigBlock)) { return $gitConfigBlock }
-
         # 5. Destructive git push (--force, --force-with-lease, -f, --mirror, +refspec, deleting main|master|develop)
         if ($trimmed -match $gitPushCmdRe) {
             $pushTokens = Get-ShellTokens -ArgsText $Matches[1]
             $pushValueFlagRe = '(?i)^(?:--push-option|--repo|--receive-pack|--exec)$'
             $afterDoubleDash = $false
             $sawDeleteFlag = $false
+            $refArgs = New-Object System.Collections.Generic.List[string]
             for ($pi = 0; $pi -lt $pushTokens.Count; $pi++) {
                 $tok = $pushTokens[$pi]
                 if ((-not $afterDoubleDash) -and ($tok -eq "--")) { $afterDoubleDash = $true; continue }
@@ -1011,13 +1045,24 @@ function Test-CommandSafety {
                     if ($tok -match '(?i)^--mirror$') {
                         return "Blocked by Android AI Workflow Foundation safety hook: Executing 'git push --mirror' is strictly prohibited because it overwrites all remote refs."
                     }
-                    if ($tok -cmatch '^-[a-zA-Z0-9]+$') {
+                    if ($tok -cmatch '^-[a-zA-Z0-9]') {
                         $flags = $tok.Substring(1)
-                        if ($flags.Contains("f")) {
-                            return "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push -f') is strictly prohibited."
+                        $consumesNext = $false
+                        for ($fi = 0; $fi -lt $flags.Length; $fi++) {
+                            $ch = $flags[$fi]
+                            if ($ch -ceq 'f') {
+                                return "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push -f') is strictly prohibited."
+                            }
+                            if ($ch -ceq 'd') { $sawDeleteFlag = $true }
+                            if ($ch -ceq 'o') {
+                                $consumesNext = ($fi -eq ($flags.Length - 1))
+                                break
+                            }
+                            if ($ch -notmatch '[a-zA-Z0-9]') {
+                                break
+                            }
                         }
-                        if ($flags.Contains("d")) { $sawDeleteFlag = $true }
-                        if ($flags.EndsWith("o")) { $pi++ }
+                        if ($consumesNext) { $pi++ }
                         continue
                     }
                     if ($tok -match '(?i)^--delete$') { $sawDeleteFlag = $true; continue }
@@ -1032,8 +1077,15 @@ function Test-CommandSafety {
                         return "Blocked by Android AI Workflow Foundation safety hook: Deleting protected remote branch ('$tok') is strictly prohibited."
                     }
                 }
-                if ($sawDeleteFlag -and ($tok -match $protectedRemoteBranchRe)) {
-                    return "Blocked by Android AI Workflow Foundation safety hook: Deleting protected remote branch ('$tok') via 'git push --delete' is strictly prohibited."
+                $refArgs.Add($tok)
+            }
+            if ($sawDeleteFlag) {
+                $startIdx = if ($refArgs.Count -ge 2) { 1 } else { 0 }
+                for ($ri = $startIdx; $ri -lt $refArgs.Count; $ri++) {
+                    $ref = $refArgs[$ri]
+                    if ($ref -match $protectedRemoteBranchRe) {
+                        return "Blocked by Android AI Workflow Foundation safety hook: Deleting protected remote branch ('$ref') via 'git push --delete' is strictly prohibited."
+                    }
                 }
             }
         }

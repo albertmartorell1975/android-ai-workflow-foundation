@@ -37,7 +37,7 @@
 
 // Strictly linear O(n) wrapper prefix (no nested ambiguous quantifiers)
 const WRAPPER_TOKENS_PATTERN =
-  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|env(?:\\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\\s+)*";
+  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|\\\\?(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|env(?:\\s+-[i0]|\\s+-u\\s+\\S+)?|nice(?:\\s+-n\\s+-?\\d+)?|stdbuf(?:\\s+-[ioe]\\S+)?|timeout(?:\\s+\\d+[smhd]?)?|time(?:\\s+-p)?|builtin|exec|busybox|xargs)|if|then|elif|else|do|--)\\s+)*";
 
 const SHELL_WRAPPER_PREFIX =
   `^[\\s({]*${WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:[\\\\/](?:[\\w.-]+[\\\\/])+)?(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\\s+["'\`]?[\\s({]*)*${WRAPPER_TOKENS_PATTERN}`;
@@ -86,8 +86,8 @@ const GPG_EXPORT_SECRET_RE = new RegExp(
   "i"
 );
 
-const GIT_DANGEROUS_INLINE_CONFIG_RE = new RegExp(
-  `${SHELL_WRAPPER_PREFIX}${GIT_BIN_PREFIX}\\b[^;|&\\n]*(?:^|\\s)(?:-c(?:\\s+|(?=\\S))|--config-env(?:=|\\s+))["']?(?:core\\.(?:hookspath|fsmonitor|sshcommand)|credential(?:\\.[^=\\s"']+)?\\.helper)["']?\\s*=`,
+const GIT_PREFIX_AND_ARGS_RE = new RegExp(
+  `${SHELL_WRAPPER_PREFIX}${GIT_BIN_PREFIX}\\s+([\\s\\S]*)$`,
   "i"
 );
 
@@ -804,11 +804,52 @@ function checkBlockedExternalCliSegment(segment) {
 }
 
 function checkDangerousGitConfig(segment) {
-  if (GIT_DANGEROUS_INLINE_CONFIG_RE.test(segment)) {
-    return (
-      "Blocked by Android AI Workflow Foundation safety hook: " +
-      "Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
-    );
+  const gitArgsMatch = segment.match(GIT_PREFIX_AND_ARGS_RE);
+  if (gitArgsMatch) {
+    const gTokens = tokenizeShellArgs(gitArgsMatch[1] || "");
+    const gitGlobalValFlags =
+      /^(?:-C|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--attr-source|--list-cmds)$/;
+    for (let gi = 0; gi < gTokens.length; gi += 1) {
+      const gt = gTokens[gi];
+      if (gt === "--") {
+        break;
+      }
+      if (gt === "-c" || (gt.startsWith("-c") && gt.length > 2)) {
+        const cfgSpec = gt === "-c" ? gTokens[gi + 1] || "" : gt.slice(2);
+        if (gt === "-c") gi += 1;
+        const eqIdx = cfgSpec.indexOf("=");
+        const key = (eqIdx >= 0 ? cfgSpec.slice(0, eqIdx) : cfgSpec).trim();
+        if (DANGEROUS_GIT_CONFIG_KEY_RE.test(key)) {
+          return (
+            "Blocked by Android AI Workflow Foundation safety hook: " +
+            "Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
+          );
+        }
+        continue;
+      }
+      if (gt === "--config-env" || gt.startsWith("--config-env=")) {
+        const cfgSpec =
+          gt === "--config-env" ? gTokens[gi + 1] || "" : gt.slice("--config-env=".length);
+        if (gt === "--config-env") gi += 1;
+        const eqIdx = cfgSpec.indexOf("=");
+        const key = (eqIdx >= 0 ? cfgSpec.slice(0, eqIdx) : cfgSpec).trim();
+        if (DANGEROUS_GIT_CONFIG_KEY_RE.test(key)) {
+          return (
+            "Blocked by Android AI Workflow Foundation safety hook: " +
+            "Passing dangerous Git config overrides ('-c' / '--config-env' for 'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', or 'credential*.helper') is strictly prohibited."
+          );
+        }
+        continue;
+      }
+      if (gt.startsWith("-")) {
+        if (!gt.includes("=") && gitGlobalValFlags.test(gt)) {
+          gi += 1;
+        }
+        continue;
+      }
+      // First non-option token is the git subcommand; stop scanning global -c/--config-env flags
+      break;
+    }
   }
 
   const match = segment.match(GIT_CONFIG_CMD_RE);
@@ -881,6 +922,7 @@ function checkDestructiveGitPush(segment) {
   const pushValueFlagRe = /^(?:--push-option|--repo|--receive-pack|--exec)$/i;
   let afterDoubleDash = false;
   let sawDeleteFlag = false;
+  const refArgs = [];
 
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
@@ -906,18 +948,29 @@ function checkDestructiveGitPush(segment) {
           "Executing 'git push --mirror' is strictly prohibited because it overwrites all remote refs."
         );
       }
-      if (/^-[a-zA-Z0-9]+$/.test(token)) {
+      if (/^-[a-zA-Z0-9]/.test(token)) {
         const flags = token.slice(1);
-        if (flags.includes("f")) {
-          return (
-            "Blocked by Android AI Workflow Foundation safety hook: " +
-            "Executing force push ('git push -f') is strictly prohibited to prevent overwriting shared Git history."
-          );
+        let consumesNext = false;
+        for (let k = 0; k < flags.length; k += 1) {
+          const ch = flags[k];
+          if (ch === "f") {
+            return (
+              "Blocked by Android AI Workflow Foundation safety hook: " +
+              "Executing force push ('git push -f') is strictly prohibited to prevent overwriting shared Git history."
+            );
+          }
+          if (ch === "d") {
+            sawDeleteFlag = true;
+          }
+          if (ch === "o") {
+            consumesNext = k === flags.length - 1;
+            break;
+          }
+          if (!/[a-zA-Z0-9]/.test(ch)) {
+            break;
+          }
         }
-        if (flags.includes("d")) {
-          sawDeleteFlag = true;
-        }
-        if (flags.endsWith("o")) {
+        if (consumesNext) {
           i += 1;
         }
         continue;
@@ -948,11 +1001,18 @@ function checkDestructiveGitPush(segment) {
       }
     }
 
-    if (sawDeleteFlag && PROTECTED_REMOTE_BRANCH_RE.test(token)) {
-      return (
-        "Blocked by Android AI Workflow Foundation safety hook: " +
-        `Deleting protected remote branch ('${token}') via 'git push --delete' is strictly prohibited.`
-      );
+    refArgs.push(token);
+  }
+
+  if (sawDeleteFlag) {
+    const refsToCheck = refArgs.length >= 2 ? refArgs.slice(1) : refArgs;
+    for (const ref of refsToCheck) {
+      if (PROTECTED_REMOTE_BRANCH_RE.test(ref)) {
+        return (
+          "Blocked by Android AI Workflow Foundation safety hook: " +
+          `Deleting protected remote branch ('${ref}') via 'git push --delete' is strictly prohibited.`
+        );
+      }
     }
   }
 
@@ -1298,6 +1358,13 @@ function checkDestructiveCommand(commandLine, depth = 0) {
     const segment = rawSegment.trim();
     if (!segment) continue;
 
+    // 4b. Dangerous Git config persistence/execution overrides (must run BEFORE safe-metadata skip
+    // so `git -c core.hooksPath=/tmp/evil commit -m test` is denied while commit message text stays safe)
+    const gitConfigBlock = checkDangerousGitConfig(segment);
+    if (gitConfigBlock) {
+      return gitConfigBlock;
+    }
+
     if (isGitSafeMetadataSegment(segment)) {
       continue;
     }
@@ -1340,12 +1407,6 @@ function checkDestructiveCommand(commandLine, depth = 0) {
     const externalCliBlock = checkBlockedExternalCliSegment(segment);
     if (externalCliBlock) {
       return externalCliBlock;
-    }
-
-    // 4b. Dangerous Git config persistence/execution overrides
-    const gitConfigBlock = checkDangerousGitConfig(segment);
-    if (gitConfigBlock) {
-      return gitConfigBlock;
     }
 
     // 5. Destructive Git Push (--force, --force-with-lease, -f, --mirror, +refspec, deleting main|master|develop)

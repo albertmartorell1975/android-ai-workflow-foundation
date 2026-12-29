@@ -76,10 +76,10 @@ const SENSITIVE_HOST_FILE_RE = new RegExp(
 
 // Strictly linear O(n) wrapper prefix (no nested ambiguous quantifiers)
 const WRAPPER_TOKENS_PATTERN =
-  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|env(?:\\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\\s+)*";
+  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|\\\\?(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|env(?:\\s+-[i0]|\\s+-u\\s+\\S+)?|nice(?:\\s+-n\\s+-?\\d+)?|stdbuf(?:\\s+-[ioe]\\S+)?|timeout(?:\\s+\\d+[smhd]?)?|time(?:\\s+-p)?|builtin|exec|busybox|xargs)|if|then|elif|else|do|--)\\s+)*";
 
 const NON_ENV_WRAPPER_TOKENS_PATTERN =
-  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|busybox|xargs)|if|then|elif|else|do)\\s+)*";
+  "(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+|\\\\?(?:(?:\\/[\\w.-]+)+\\/)?(?:sudo(?:\\s+-[EHnPpsv])?|command(?:\\s+-[pVv])?|nohup|nice(?:\\s+-n\\s+-?\\d+)?|stdbuf(?:\\s+-[ioe]\\S+)?|timeout(?:\\s+\\d+[smhd]?)?|time(?:\\s+-p)?|builtin|exec|busybox|xargs)|if|then|elif|else|do)\\s+)*";
 
 const SUBAGENT_WRAPPER_PREFIX =
   `^[\\s({]*${WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w.-]+\\/)+)?(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\\s+["'\`]?[\\s({]*)*${WRAPPER_TOKENS_PATTERN}`;

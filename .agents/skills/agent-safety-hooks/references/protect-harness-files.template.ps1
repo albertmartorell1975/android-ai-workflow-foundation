@@ -372,8 +372,8 @@ function Test-SafeArtifactOutputPath {
 }
 
 # Strictly linear O(n) wrapper prefix (shared by Android CLI and subagent network/remote guards)
-$script:WrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+-[i0])?|busybox|xargs)|if|then|elif|else|do)\s+)*'
-$script:NonEnvWrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|busybox|xargs)|if|then|elif|else|do)\s+)*'
+$script:WrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|\\?(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+-[i0]|\s+-u\s+\S+)?|nice(?:\s+-n\s+-?\d+)?|stdbuf(?:\s+-[ioe]\S+)?|timeout(?:\s+\d+[smhd]?)?|time(?:\s+-p)?|builtin|exec|busybox|xargs)|if|then|elif|else|do|--)\s+)*'
+$script:NonEnvWrapperTokens = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|\\?(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|nice(?:\s+-n\s+-?\d+)?|stdbuf(?:\s+-[ioe]\S+)?|timeout(?:\s+\d+[smhd]?)?|time(?:\s+-p)?|builtin|exec|busybox|xargs)|if|then|elif|else|do)\s+)*'
 $script:SubagentWrapperPrefix = "^[\s({]*$($script:WrapperTokens)(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w.-]+\/)+)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\s+[""'``]?[\s({]*)*$($script:WrapperTokens)"
 $script:NonEnvSubagentWrapperPrefix = "^[\s({]*$($script:NonEnvWrapperTokens)(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w.-]+\/)+)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+\s+[""'``]?[\s({]*)*$($script:NonEnvWrapperTokens)"
 $script:BinPathPrefix = '(?:["''](?:\\|(?:\/[^"''`/]+)+\/|[A-Za-z]:\/(?:[^"''`/]+\/)+)?|(?:\\|(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?)'
