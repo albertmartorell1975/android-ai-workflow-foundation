@@ -1,12 +1,12 @@
 # Level 4 Runtime, Activity Recreation & Process Death Probes (`workflow-validator`)
 
-Execute this runbook whenever `spec.md` declares `UI Involved: yes` and a compatible `emulator-*` is active (resolved/auto-started by `workflow-orchestrator` via `ensure-emulator.mjs`, strictly excluding physical USB devices). If no compatible emulator is available (or `UI Involved: no`), record Level 4 as `SKIPPED (headless)` and note that behavior was verified via Pure JVM tests, static Trigger #18 audit, and `@Preview`s. This never blocks the pipeline.
+Execute this runbook whenever `spec.md` declares `UI Involved: yes` and a compatible `emulator-*` is active and reachable via local ADB in the current environment (resolved/auto-started by `workflow-orchestrator` via `ensure-emulator.mjs`, strictly excluding physical USB devices). If no compatible emulator is reachable (or `UI Involved: no`), record Level 4 as `SKIPPED (headless)` and note that behavior was verified via Pure JVM tests, static Trigger #18 audit, and `@Preview`s—never attempt to bypass environment or sandbox restrictions. This never blocks the pipeline.
 
 ---
 
 ## 1. Pre-Conditions, Visual Scope & Black-Box User Flows (`@android-cli`)
 
-1. Verify that the pre-installed application is launched on `<EMULATOR_SERIAL>`, or deploy the hydrated APK artifact located at `app/build/outputs/apk/` using `android run --device=<EMULATOR_SERIAL> --apks=<path>` *(using user-approved local emulator/ADB access when blocked by sandbox local socket restrictions)*.
+1. Verify that the pre-installed application is launched on `<EMULATOR_SERIAL>`, or deploy the hydrated APK artifact located at `app/build/outputs/apk/` using `android run --device=<EMULATOR_SERIAL> --apks=<path>`.
 2. Execute the feature's `Given / When / Then` Acceptance Scenarios of `docs/features/<feature-id>/spec.md` as black-box `android-cli` journeys: inspect UI via `android layout --device=<EMULATOR_SERIAL> --diff` and prefer semantic `android input --device=<EMULATOR_SERIAL>` actions (`tap`, `text`, `swipe`, `scroll`, `key`), falling back to raw `adb -s <EMULATOR_SERIAL> shell input` only when `android input` is unavailable or a selector is ambiguous (see `android-cli` `references/interact.md` and `references/journeys.md`). Verify the flow without crashes.
 3. **Strict Visual Audit Scope (Zero Noise, Zero Quality Loss)**:
    - **Feature-owned screens/states (created or modified by `<feature-id>`)**: Capture `android screen capture --device=<EMULATOR_SERIAL> -o app/build/outputs/<name>.png` on the feature's key visual states (e.g., `Success`, `Error`, Light/Dark when applicable) to inspect edge-to-edge system-bar contrast, clipping, and Stitch / `DESIGN.md` alignment.
@@ -32,7 +32,7 @@ Lifecycle & Process Death runtime probes are **MANDATORY across EVERY stateful s
 
 For **every** screen/state in the Probe Checklist:
 1. Navigate to the target screen and set up its active UI state (e.g., form input, selected tab, detail route) via `android input --device=<EMULATOR_SERIAL>` (or `adb -s <EMULATOR_SERIAL> shell input` fallback) + `android layout --device=<EMULATOR_SERIAL>`.
-2. Run **both Probe 4A and Probe 4B in a single deterministic command** (strictly read-only on the repository, using user-approved local emulator/ADB access when running inside a restricted sandbox):
+2. Run **both Probe 4A and Probe 4B in a single deterministic command** (strictly read-only on the repository, using the active local emulator session):
    ```bash
    node .agents/skills/workflow-validator/scripts/run-probe.mjs \
      --device=<EMULATOR_SERIAL> \
