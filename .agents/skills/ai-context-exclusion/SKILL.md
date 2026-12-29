@@ -88,7 +88,7 @@ Convert Gitignore entries into recursive `Read(...)` strings inside the `permiss
 When writing to `.claude/settings.json`:
 1. Read existing `.claude/settings.json` if it exists.
 2. Preserve all existing keys (e.g. `$schema`, `permissions.allow`, `hooks`, etc.).
-3. Under `permissions.deny`, merge new `Read(...)` entries without removing existing ones.
+3. Under `permissions.deny`, merge all new `Read(...)`, `Edit(...)`, and `Bash(...)` entries from `claude_settings.template.json` without removing existing ones.
 4. Format the JSON cleanly with 2-space indentation.
 
 ### 3. Claude Code (`.claude/settings.json`) → Gitignore Style (`.aiexclude` / `.cursorignore`)

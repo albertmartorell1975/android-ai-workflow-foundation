@@ -110,6 +110,9 @@ if ([string]::IsNullOrWhiteSpace($rawInput)) {
 
 $payload = $null
 try {
+    if ($rawInput.TrimStart([char]0xFEFF).TrimStart().StartsWith("[")) {
+        throw "Hook payload must be a JSON object."
+    }
     $payload = ConvertFrom-Json $rawInput
     if ($null -eq $payload -or $payload -is [string] -or $payload -is [ValueType] -or $payload -is [System.Array]) {
         throw "Hook payload must be a JSON object."
@@ -221,25 +224,155 @@ function ConvertTo-CollapsedPathText {
 
 $shellExecPayloadRe = "(?is)^[\s({]*${wrapperTokens}(?:(?:(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w.-]+[\\/])+)?(?:(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\/[a-zA-Z])(?:\s+(?:Bypass|RemoteSigned|Unrestricted))?)+|(?:eval|invoke-expression|iex)))\s+(.+)$"
 
+function Get-PrecedingCharCount {
+    param(
+        [string]$Text,
+        [int]$Index,
+        [char]$Target
+    )
+    $count = 0
+    for ($k = $Index - 1; $k -ge 0 -and $Text[$k] -eq $Target; $k--) {
+        $count++
+    }
+    return $count
+}
+
+function Get-BalancedCommandSub {
+    param(
+        [string]$Text,
+        [int]$StartIndex,
+        [int]$SubDepth = 0
+    )
+    $depth = 1
+    $innerQuote = [char]0
+    for ($j = $StartIndex + 2; $j -lt $Text.Length; $j++) {
+        $c = $Text[$j]
+        $nxt = if (($j + 1) -lt $Text.Length) { $Text[$j + 1] } else { [char]0 }
+
+        if ($innerQuote -eq "'") {
+            if ($c -eq "'") { $innerQuote = [char]0 }
+            continue
+        }
+        if ($innerQuote -eq '"') {
+            if ($c -eq '`') {
+                $bs = Get-PrecedingCharCount -Text $Text -Index $j -Target '\'
+                $bt = Get-PrecedingCharCount -Text $Text -Index $j -Target '`'
+                if ((($bs % 2) -eq 0) -and (($bt % 2) -eq 0) -and ($nxt -eq '"' -or $nxt -eq '`')) {
+                    $j++
+                }
+                continue
+            }
+            if ($c -eq '"') {
+                if (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0) {
+                    $innerQuote = [char]0
+                }
+                continue
+            }
+            if ($c -eq '$' -and $nxt -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+                if ($SubDepth -lt 16) {
+                    $nested = Get-BalancedCommandSub -Text $Text -StartIndex $j -SubDepth ($SubDepth + 1)
+                    $j = $nested.EndIndex
+                } else {
+                    $depth++
+                    $j++
+                }
+                continue
+            }
+            continue
+        }
+        if ($c -eq '`') {
+            $bs = Get-PrecedingCharCount -Text $Text -Index $j -Target '\'
+            $bt = Get-PrecedingCharCount -Text $Text -Index $j -Target '`'
+            if ((($bs % 2) -eq 0) -and (($bt % 2) -eq 0) -and ($nxt -eq '"' -or $nxt -eq "'" -or $nxt -eq '`')) {
+                $j++
+            }
+            continue
+        }
+        if (($c -eq '"' -or $c -eq "'") -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+            $innerQuote = $c
+            continue
+        }
+        if ($c -eq '$' -and $nxt -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+            if ($SubDepth -lt 16) {
+                $nested = Get-BalancedCommandSub -Text $Text -StartIndex $j -SubDepth ($SubDepth + 1)
+                $j = $nested.EndIndex
+            } else {
+                $depth++
+                $j++
+            }
+            continue
+        }
+        if ($c -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+            $depth++
+            continue
+        }
+        if ($c -eq ')' -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+            $depth--
+            if ($depth -eq 0) {
+                return @{ Inner = $Text.Substring($StartIndex + 2, $j - ($StartIndex + 2)); EndIndex = $j }
+            }
+        }
+    }
+    return @{ Inner = $Text.Substring($StartIndex + 2); EndIndex = $Text.Length - 1 }
+}
+
 function Remove-QuotedText {
     param([string]$Text)
     $sb = New-Object System.Text.StringBuilder
     $quote = [char]0
+    $inBacktick = $false
     for ($i = 0; $i -lt $Text.Length; $i++) {
         $ch = $Text[$i]
-        if ($quote -ne [char]0) {
-            if ($ch -eq $quote) {
-                if ($quote -eq "'") {
-                    $quote = [char]0
-                } else {
-                    $bs = 0
-                    for ($k = $i - 1; $k -ge 0 -and $Text[$k] -eq '\'; $k--) { $bs++ }
-                    if (($bs % 2) -eq 0) { $quote = [char]0 }
+        $next = if (($i + 1) -lt $Text.Length) { $Text[$i + 1] } else { [char]0 }
+
+        if ($quote -eq "'") {
+            if ($ch -eq "'") { $quote = [char]0 }
+            continue
+        }
+        if ($quote -eq '"') {
+            if ($ch -eq '`') {
+                $bs = Get-PrecedingCharCount -Text $Text -Index $i -Target '\'
+                $bt = Get-PrecedingCharCount -Text $Text -Index $i -Target '`'
+                if (($bs % 2) -eq 1) {
+                    continue
                 }
+                if ($inBacktick) {
+                    $inBacktick = $false
+                    continue
+                }
+                if ((($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq '`')) {
+                    $i++
+                    continue
+                }
+                $inBacktick = $true
+                continue
+            }
+            if ($ch -eq '$' -and $next -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $i -Target '\') % 2) -eq 0)) {
+                $sub = Get-BalancedCommandSub -Text $Text -StartIndex $i -SubDepth 0
+                $i = $sub.EndIndex
+                continue
+            }
+            if ($ch -eq '"' -and (((Get-PrecedingCharCount -Text $Text -Index $i -Target '\') % 2) -eq 0)) {
+                $quote = [char]0
+                $inBacktick = $false
             }
             continue
         }
+        if ($ch -eq '`') {
+            $bs = Get-PrecedingCharCount -Text $Text -Index $i -Target '\'
+            $bt = Get-PrecedingCharCount -Text $Text -Index $i -Target '`'
+            if ((($bs % 2) -eq 0) -and (($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq "'" -or $next -eq '`')) {
+                [void]$sb.Append($ch)
+                [void]$sb.Append($next)
+                $i++
+                continue
+            }
+        }
         if ($ch -eq '"' -or $ch -eq "'") {
+            if (((Get-PrecedingCharCount -Text $Text -Index $i -Target '\') % 2) -eq 1) {
+                [void]$sb.Append($ch)
+                continue
+            }
             $quote = $ch
             [void]$sb.Append(' ')
         } else {
@@ -250,10 +383,14 @@ function Remove-QuotedText {
 }
 
 function Split-CommandSegmentsRespectingQuotes {
-    param([string]$InputStr)
+    param(
+        [string]$InputStr,
+        [int]$Depth = 0
+    )
     $parts = New-Object System.Collections.Generic.List[string]
     $cur = New-Object System.Text.StringBuilder
     $quote = [char]0
+    $inBacktick = $false
     for ($i = 0; $i -lt $InputStr.Length; $i++) {
         $ch = $InputStr[$i]
         $next = if (($i + 1) -lt $InputStr.Length) { $InputStr[$i + 1] } else { [char]0 }
@@ -264,49 +401,103 @@ function Split-CommandSegmentsRespectingQuotes {
             continue
         }
         if ($quote -eq '"') {
-            if ($ch -eq '"') {
-                $bs = 0
-                for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
-                [void]$cur.Append($ch)
-                if (($bs % 2) -eq 0) { $quote = [char]0 }
-                continue
-            }
-            $bs = 0
-            for ($k = $i - 1; $k -ge 0 -and $InputStr[$k] -eq '\'; $k--) { $bs++ }
-            if (($bs % 2) -eq 0) {
-                if ($ch -eq '`') {
+            if ($ch -eq '`') {
+                $bs = Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\'
+                $bt = Get-PrecedingCharCount -Text $InputStr -Index $i -Target '`'
+                if (($bs % 2) -eq 1) {
+                    [void]$cur.Append($ch)
+                    continue
+                }
+                if ($inBacktick) {
+                    $inBacktick = $false
                     $piece = $cur.ToString().Trim()
                     if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
                     [void]$cur.Clear()
                     continue
                 }
-                if ($ch -eq '$' -and $next -eq '(') {
-                    $piece = $cur.ToString().Trim()
-                    if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
-                    [void]$cur.Clear()
+                if ((($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq '`')) {
+                    [void]$cur.Append($ch)
+                    [void]$cur.Append($next)
                     $i++
                     continue
                 }
+                $inBacktick = $true
+                $piece = $cur.ToString().Trim()
+                if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                [void]$cur.Clear()
+                continue
+            }
+            if ($ch -eq '"') {
+                $bs = Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\'
+                [void]$cur.Append($ch)
+                if (($bs % 2) -eq 0) {
+                    $quote = [char]0
+                    $inBacktick = $false
+                }
+                continue
+            }
+            if ($ch -eq '$' -and $next -eq '(' -and (((Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\') % 2) -eq 0)) {
+                $sub = Get-BalancedCommandSub -Text $InputStr -StartIndex $i -SubDepth 0
+                if (-not [string]::IsNullOrWhiteSpace($sub.Inner)) {
+                    if ($Depth -lt 8) {
+                        foreach ($innerPart in (Split-CommandSegmentsRespectingQuotes -InputStr $sub.Inner -Depth ($Depth + 1))) {
+                            $parts.Add($innerPart)
+                        }
+                    } else {
+                        $parts.Add($sub.Inner.Trim())
+                    }
+                }
+                $i = $sub.EndIndex
+                continue
             }
             [void]$cur.Append($ch)
             continue
         }
+        if ($ch -eq '`') {
+            $bs = Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\'
+            $bt = Get-PrecedingCharCount -Text $InputStr -Index $i -Target '`'
+            if (($bs % 2) -eq 1) {
+                [void]$cur.Append($ch)
+                continue
+            }
+            if ((($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq "'" -or $next -eq '`')) {
+                [void]$cur.Append($ch)
+                [void]$cur.Append($next)
+                $i++
+                continue
+            }
+            $piece = $cur.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+            [void]$cur.Clear()
+            continue
+        }
         if ($ch -eq '"' -or $ch -eq "'") {
+            if (((Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\') % 2) -eq 1) {
+                [void]$cur.Append($ch)
+                continue
+            }
             $quote = $ch
             [void]$cur.Append($ch)
             continue
         }
-        if ($ch -eq ';' -or $ch -eq "`n" -or $ch -eq "`r" -or $ch -eq '`') {
+        if ($ch -eq ';' -or $ch -eq "`n" -or $ch -eq "`r") {
             $piece = $cur.ToString().Trim()
             if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
             [void]$cur.Clear()
             continue
         }
-        if ($ch -eq '$' -and $next -eq '(') {
-            $piece = $cur.ToString().Trim()
-            if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
-            [void]$cur.Clear()
-            $i++
+        if ($ch -eq '$' -and $next -eq '(' -and (((Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\') % 2) -eq 0)) {
+            $sub = Get-BalancedCommandSub -Text $InputStr -StartIndex $i -SubDepth 0
+            if (-not [string]::IsNullOrWhiteSpace($sub.Inner)) {
+                if ($Depth -lt 8) {
+                    foreach ($innerPart in (Split-CommandSegmentsRespectingQuotes -InputStr $sub.Inner -Depth ($Depth + 1))) {
+                        $parts.Add($innerPart)
+                    }
+                } else {
+                    $parts.Add($sub.Inner.Trim())
+                }
+            }
+            $i = $sub.EndIndex
             continue
         }
         if (($ch -eq '&' -and $next -eq '&') -or ($ch -eq '|' -and $next -eq '|')) {

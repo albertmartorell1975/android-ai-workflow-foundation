@@ -151,8 +151,6 @@ const SUBAGENT_PS_ENV_DUMP_RE = new RegExp(
 const SAFE_HELPER_SCRIPT_RE =
   /^\s*(?:["'](?:(?:\/[^"'`/]+)+\/|[A-Za-z]:\/(?:[^"'`/]+\/)+)?node(?:\.exe)?["']|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:\/(?:[\w .-]+\/)+)?node(?:\.exe)?)\s+(?:["'](?:[^"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs["']|(?:[^\s"'`]*\/)?\.agents\/skills\/[a-z0-9_-]+\/scripts\/[a-z0-9_-]+\.mjs)(?=$|\s)(.*)$/i;
 
-const SINGLE_PIPE_RE = /(?<!\|)\|(?!\|)/;
-
 const MUTATING_VERBS =
   "tee|rm|mv|cp|copy|xcopy|robocopy|move|ren|rename|install|chmod|touch|truncate|dd|ln|patch|del|erase|rd|rmdir|cmd|set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item|set-item|sc|ac|ri|mi|ni|cpi|clc|rni|si|node|python|python3|py|ruby|perl|pwsh|powershell|bash|sh|zsh";
 
@@ -180,7 +178,7 @@ const OUTPUT_FLAG_GLOBAL_RE =
   /(?:^|\s)(?:--output(?:=|\s+)|-o(?:=|\s+|(?=\S)))(?:"([^"]+)"|'([^']+)'|([^\s;|&><]+))/gi;
 
 const SHELL_EXEC_PAYLOAD_RE = new RegExp(
-  `^[\\s({]*${WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:\\/(?:[\\w.-]+\\/)+)?(?:(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+|(?:eval|invoke-expression|iex)))\\s+([\\s\\S]+)$`,
+  `^[\\s({]*${WRAPPER_TOKENS_PATTERN}(?:(?:(?:\\/[\\w.-]+)+\\/|[A-Za-z]:[\\\\/](?:[\\w.-]+[\\\\/])+)?(?:(?:sh|bash|zsh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)(?:\\s+(?:--?[a-zA-Z][a-zA-Z0-9-]*|\\/[a-zA-Z])(?:\\s+(?:Bypass|RemoteSigned|Unrestricted))?)+|(?:eval|invoke-expression|iex)))\\s+([\\s\\S]+)$`,
   "i"
 );
 
@@ -297,6 +295,28 @@ function buildWorktreeContext(rawWt) {
   return { worktreeRoot: wtRoot, repoRoot };
 }
 
+function findWorktreeContextInCommand(commandLine, depth = 0) {
+  if (!commandLine || typeof commandLine !== "string") return null;
+  const segments = splitCommandSegmentsRespectingQuotes(commandLine);
+  for (const rawSeg of segments) {
+    const seg = rawSeg.trim();
+    if (!seg) continue;
+    const normSeg = stripPosixCommandEscapes(seg).replace(/\\/g, "/");
+    const enterMatch = normSeg.match(ENTER_WORKTREE_RE);
+    if (enterMatch) {
+      return buildWorktreeContext(enterMatch[1] || enterMatch[2]);
+    }
+    if (depth < 2) {
+      const inner = extractWrappedShellPayload(stripPosixCommandEscapes(seg));
+      if (inner) {
+        const innerCtx = findWorktreeContextInCommand(inner, depth + 1);
+        if (innerCtx) return innerCtx;
+      }
+    }
+  }
+  return null;
+}
+
 function findWorktreeContext(pathSources, commandLine, hasExplicitWorkspace) {
   for (const src of pathSources) {
     if (!src || typeof src !== "string") continue;
@@ -308,20 +328,14 @@ function findWorktreeContext(pathSources, commandLine, hasExplicitWorkspace) {
   }
 
   if (commandLine && typeof commandLine === "string") {
-    const normCmd = commandLine.replace(/\\/g, "/");
     if (hasExplicitWorkspace) {
       // When cwd/workspace is explicitly outside a subagent worktree (e.g. Root Orchestrator in /repo),
-      // only enter subagent worktree mode if a command explicitly cd/pushd's into `.worktrees/{impl,val,doc,wt}-*`.
-      const segments = normCmd.split(/(?:;|\|\||&&|\||&|\r?\n)/);
-      for (const seg of segments) {
-        const enterMatch = seg.match(ENTER_WORKTREE_RE);
-        if (enterMatch) {
-          return buildWorktreeContext(enterMatch[1] || enterMatch[2]);
-        }
-      }
-      return null;
+      // only enter subagent worktree mode if a command (including inside wrapped shells) explicitly
+      // cd/pushd/Set-Location's into `.worktrees/{impl,val,doc,wt}-*`.
+      return findWorktreeContextInCommand(commandLine, 0);
     }
 
+    const normCmd = commandLine.replace(/\\/g, "/");
     const quotedMatch = normCmd.match(
       /["']([^"'`]*?(?:^|\/)\.worktrees\/(?:impl|val|doc|wt)-[^/"'`]+)(?=\/|["'])/i
     );
@@ -440,24 +454,147 @@ function stripPosixCommandEscapes(str) {
   return String(str || "").replace(/(^|[\s({])\\(?=[A-Za-z])/g, "$1");
 }
 
-function stripQuotedText(str) {
-  let out = "";
-  let quote = null;
-  for (let i = 0; i < str.length; i += 1) {
-    const ch = str[i];
-    if (quote) {
-      if (ch === quote) {
-        if (quote === "'") {
-          quote = null;
-        } else {
-          let bs = 0;
-          for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
-          if (bs % 2 === 0) quote = null;
+function countPrecedingChars(str, idx, target) {
+  let count = 0;
+  for (let k = idx - 1; k >= 0 && str[k] === target; k -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function extractBalancedCommandSub(str, startIdx, subDepth = 0) {
+  let depth = 1;
+  let innerQuote = null;
+  for (let j = startIdx + 2; j < str.length; j += 1) {
+    const c = str[j];
+    const nxt = str[j + 1] || "";
+
+    if (innerQuote === "'") {
+      if (c === "'") innerQuote = null;
+      continue;
+    }
+
+    if (innerQuote === '"') {
+      if (c === "`") {
+        const bs = countPrecedingChars(str, j, "\\");
+        const bt = countPrecedingChars(str, j, "`");
+        if (bs % 2 === 0 && bt % 2 === 0 && (nxt === '"' || nxt === "`")) {
+          j += 1;
         }
+        continue;
+      }
+      if (c === '"') {
+        if (countPrecedingChars(str, j, "\\") % 2 === 0) innerQuote = null;
+        continue;
+      }
+      if (c === "$" && nxt === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+        if (subDepth < 16) {
+          const nested = extractBalancedCommandSub(str, j, subDepth + 1);
+          j = nested.endIdx;
+        } else {
+          depth += 1;
+          j += 1;
+        }
+        continue;
       }
       continue;
     }
+
+    if (c === "`") {
+      const bs = countPrecedingChars(str, j, "\\");
+      const bt = countPrecedingChars(str, j, "`");
+      if (bs % 2 === 0 && bt % 2 === 0 && (nxt === '"' || nxt === "'" || nxt === "`")) {
+        j += 1;
+      }
+      continue;
+    }
+
+    if ((c === '"' || c === "'") && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      innerQuote = c;
+      continue;
+    }
+    if (c === "$" && nxt === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      if (subDepth < 16) {
+        const nested = extractBalancedCommandSub(str, j, subDepth + 1);
+        j = nested.endIdx;
+      } else {
+        depth += 1;
+        j += 1;
+      }
+      continue;
+    }
+    if (c === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      depth += 1;
+      continue;
+    }
+    if (c === ")" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      depth -= 1;
+      if (depth === 0) {
+        return { inner: str.slice(startIdx + 2, j), endIdx: j };
+      }
+    }
+  }
+  return { inner: str.slice(startIdx + 2), endIdx: str.length - 1 };
+}
+
+function stripQuotedText(str) {
+  let out = "";
+  let quote = null;
+  let inBacktick = false;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    const next = str[i + 1] || "";
+
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === "`") {
+        const bs = countPrecedingChars(str, i, "\\");
+        const bt = countPrecedingChars(str, i, "`");
+        if (bs % 2 === 1) {
+          continue;
+        }
+        if (inBacktick) {
+          inBacktick = false;
+          continue;
+        }
+        if (bt % 2 === 0 && (next === '"' || next === "`")) {
+          i += 1;
+          continue;
+        }
+        inBacktick = true;
+        continue;
+      }
+      if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+        const sub = extractBalancedCommandSub(str, i, 0);
+        i = sub.endIdx;
+        continue;
+      }
+      if (ch === '"' && countPrecedingChars(str, i, "\\") % 2 === 0) {
+        quote = null;
+        inBacktick = false;
+      }
+      continue;
+    }
+
+    if (ch === "`") {
+      const bs = countPrecedingChars(str, i, "\\");
+      const bt = countPrecedingChars(str, i, "`");
+      if (bs % 2 === 0 && bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
+        out += ch + next;
+        i += 1;
+        continue;
+      }
+    }
+
     if (ch === '"' || ch === "'") {
+      if (countPrecedingChars(str, i, "\\") % 2 === 1) {
+        out += ch;
+        continue;
+      }
       quote = ch;
       out += " ";
     } else {
@@ -474,10 +611,11 @@ function hasOutputRedirection(segment) {
   return /(?:^|[^<])(?:[0-9]*>>?)/.test(unquoted);
 }
 
-function splitCommandSegmentsRespectingQuotes(str) {
+function splitCommandSegmentsRespectingQuotes(str, depth = 0) {
   const parts = [];
   let cur = "";
   let quote = null;
+  let inBacktick = false;
   const flush = () => {
     if (cur.trim()) parts.push(cur.trim());
     cur = "";
@@ -494,49 +632,101 @@ function splitCommandSegmentsRespectingQuotes(str) {
     }
 
     if (quote === '"') {
-      if (ch === '"') {
-        let bs = 0;
-        for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
-        cur += ch;
-        if (bs % 2 === 0) quote = null;
-        continue;
-      }
-      // Still split on unescaped command substitutions inside double quotes (e.g. echo "$(curl ...)")
-      let bs = 0;
-      for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
-      if (bs % 2 === 0) {
-        if (ch === "`") {
+      if (ch === "`") {
+        const bs = countPrecedingChars(str, i, "\\");
+        const bt = countPrecedingChars(str, i, "`");
+        if (bs % 2 === 1) {
+          cur += ch;
+          continue;
+        }
+        if (inBacktick) {
+          inBacktick = false;
           flush();
           continue;
         }
-        if (ch === "$" && next === "(") {
-          flush();
+        if (bt % 2 === 0 && (next === '"' || next === "`")) {
+          cur += ch + next;
           i += 1;
           continue;
         }
+        inBacktick = true;
+        flush();
+        continue;
+      }
+      if (ch === '"') {
+        const bs = countPrecedingChars(str, i, "\\");
+        cur += ch;
+        if (bs % 2 === 0) {
+          quote = null;
+          inBacktick = false;
+        }
+        continue;
+      }
+      if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+        const sub = extractBalancedCommandSub(str, i, 0);
+        if (sub.inner.trim()) {
+          if (depth < 8) {
+            parts.push(...splitCommandSegmentsRespectingQuotes(sub.inner, depth + 1));
+          } else {
+            parts.push(sub.inner.trim());
+          }
+        }
+        i = sub.endIdx;
+        continue;
       }
       cur += ch;
       continue;
     }
 
+    if (ch === "`") {
+      const bs = countPrecedingChars(str, i, "\\");
+      const bt = countPrecedingChars(str, i, "`");
+      if (bs % 2 === 1) {
+        cur += ch;
+        continue;
+      }
+      if (bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
+        cur += ch + next;
+        i += 1;
+        continue;
+      }
+      flush();
+      continue;
+    }
+
     if (ch === '"' || ch === "'") {
+      if (countPrecedingChars(str, i, "\\") % 2 === 1) {
+        cur += ch;
+        continue;
+      }
       quote = ch;
       cur += ch;
       continue;
     }
 
-    if (ch === ";" || ch === "\n" || ch === "\r" || ch === "`") {
+    if (ch === ";" || ch === "\n" || ch === "\r") {
       flush();
       continue;
     }
-    if (ch === "$" && next === "(") {
-      flush();
-      i += 1;
+    if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+      const sub = extractBalancedCommandSub(str, i, 0);
+      if (sub.inner.trim()) {
+        if (depth < 8) {
+          parts.push(...splitCommandSegmentsRespectingQuotes(sub.inner, depth + 1));
+        } else {
+          parts.push(sub.inner.trim());
+        }
+      }
+      i = sub.endIdx;
       continue;
     }
     if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
       flush();
       i += 1;
+      continue;
+    }
+    if (ch === "|") {
+      flush();
       continue;
     }
     if (ch === "&") {
@@ -1106,7 +1296,7 @@ function checkProtectedCommand(commandLine, cwd, ctx, depth = 0) {
         continue;
       }
       if (depth < 2) {
-        const innerPayload = extractWrappedShellPayload(stripPosixCommandEscapes(rawPipedCmd).replace(/\\/g, "/"));
+        const innerPayload = extractWrappedShellPayload(stripPosixCommandEscapes(rawPipedCmd));
         if (innerPayload) {
           const innerBlock = checkProtectedCommand(innerPayload, cwd, ctx, depth + 1);
           if (innerBlock) return innerBlock;
@@ -1134,7 +1324,7 @@ function checkProtectedCommand(commandLine, cwd, ctx, depth = 0) {
     }
 
     const helperMatch = normSegment.match(SAFE_HELPER_SCRIPT_RE);
-    if (helperMatch && !hasOutputRedirection(segment) && !SINGLE_PIPE_RE.test(normSegment)) {
+    if (helperMatch && !hasOutputRedirection(segment) && rawPipedList.length === 1) {
       const trailingArgs = (helperMatch[1] || "").trim();
       if (!trailingArgs || !segmentReferencesProtectedPath(trailingArgs, cwd, ctx)) {
         continue;

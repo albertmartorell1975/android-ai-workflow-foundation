@@ -283,24 +283,147 @@ const SHELL_EXEC_PAYLOAD_RE = new RegExp(
   "i"
 );
 
-function stripQuotedText(str) {
-  let out = "";
-  let quote = null;
-  for (let i = 0; i < str.length; i += 1) {
-    const ch = str[i];
-    if (quote) {
-      if (ch === quote) {
-        if (quote === "'") {
-          quote = null;
-        } else {
-          let bs = 0;
-          for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
-          if (bs % 2 === 0) quote = null;
+function countPrecedingChars(str, idx, target) {
+  let count = 0;
+  for (let k = idx - 1; k >= 0 && str[k] === target; k -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function extractBalancedCommandSub(str, startIdx, subDepth = 0) {
+  let depth = 1;
+  let innerQuote = null;
+  for (let j = startIdx + 2; j < str.length; j += 1) {
+    const c = str[j];
+    const nxt = str[j + 1] || "";
+
+    if (innerQuote === "'") {
+      if (c === "'") innerQuote = null;
+      continue;
+    }
+
+    if (innerQuote === '"') {
+      if (c === "`") {
+        const bs = countPrecedingChars(str, j, "\\");
+        const bt = countPrecedingChars(str, j, "`");
+        if (bs % 2 === 0 && bt % 2 === 0 && (nxt === '"' || nxt === "`")) {
+          j += 1;
         }
+        continue;
+      }
+      if (c === '"') {
+        if (countPrecedingChars(str, j, "\\") % 2 === 0) innerQuote = null;
+        continue;
+      }
+      if (c === "$" && nxt === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+        if (subDepth < 16) {
+          const nested = extractBalancedCommandSub(str, j, subDepth + 1);
+          j = nested.endIdx;
+        } else {
+          depth += 1;
+          j += 1;
+        }
+        continue;
       }
       continue;
     }
+
+    if (c === "`") {
+      const bs = countPrecedingChars(str, j, "\\");
+      const bt = countPrecedingChars(str, j, "`");
+      if (bs % 2 === 0 && bt % 2 === 0 && (nxt === '"' || nxt === "'" || nxt === "`")) {
+        j += 1;
+      }
+      continue;
+    }
+
+    if ((c === '"' || c === "'") && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      innerQuote = c;
+      continue;
+    }
+    if (c === "$" && nxt === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      if (subDepth < 16) {
+        const nested = extractBalancedCommandSub(str, j, subDepth + 1);
+        j = nested.endIdx;
+      } else {
+        depth += 1;
+        j += 1;
+      }
+      continue;
+    }
+    if (c === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      depth += 1;
+      continue;
+    }
+    if (c === ")" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      depth -= 1;
+      if (depth === 0) {
+        return { inner: str.slice(startIdx + 2, j), endIdx: j };
+      }
+    }
+  }
+  return { inner: str.slice(startIdx + 2), endIdx: str.length - 1 };
+}
+
+function stripQuotedText(str) {
+  let out = "";
+  let quote = null;
+  let inBacktick = false;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    const next = str[i + 1] || "";
+
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === "`") {
+        const bs = countPrecedingChars(str, i, "\\");
+        const bt = countPrecedingChars(str, i, "`");
+        if (bs % 2 === 1) {
+          continue;
+        }
+        if (inBacktick) {
+          inBacktick = false;
+          continue;
+        }
+        if (bt % 2 === 0 && (next === '"' || next === "`")) {
+          i += 1;
+          continue;
+        }
+        inBacktick = true;
+        continue;
+      }
+      if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+        const sub = extractBalancedCommandSub(str, i, 0);
+        i = sub.endIdx;
+        continue;
+      }
+      if (ch === '"' && countPrecedingChars(str, i, "\\") % 2 === 0) {
+        quote = null;
+        inBacktick = false;
+      }
+      continue;
+    }
+
+    if (ch === "`") {
+      const bs = countPrecedingChars(str, i, "\\");
+      const bt = countPrecedingChars(str, i, "`");
+      if (bs % 2 === 0 && bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
+        out += ch + next;
+        i += 1;
+        continue;
+      }
+    }
+
     if (ch === '"' || ch === "'") {
+      if (countPrecedingChars(str, i, "\\") % 2 === 1) {
+        out += ch;
+        continue;
+      }
       quote = ch;
       out += " ";
     } else {
@@ -310,10 +433,11 @@ function stripQuotedText(str) {
   return out;
 }
 
-function splitCommandSegmentsRespectingQuotes(str) {
+function splitCommandSegmentsRespectingQuotes(str, depth = 0) {
   const parts = [];
   let cur = "";
   let quote = null;
+  let inBacktick = false;
   const flush = () => {
     if (cur.trim()) parts.push(cur.trim());
     cur = "";
@@ -330,43 +454,92 @@ function splitCommandSegmentsRespectingQuotes(str) {
     }
 
     if (quote === '"') {
-      if (ch === '"') {
-        let bs = 0;
-        for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
-        cur += ch;
-        if (bs % 2 === 0) quote = null;
-        continue;
-      }
-      let bs = 0;
-      for (let k = i - 1; k >= 0 && str[k] === "\\"; k -= 1) bs += 1;
-      if (bs % 2 === 0) {
-        if (ch === "`") {
+      if (ch === "`") {
+        const bs = countPrecedingChars(str, i, "\\");
+        const bt = countPrecedingChars(str, i, "`");
+        if (bs % 2 === 1) {
+          cur += ch;
+          continue;
+        }
+        if (inBacktick) {
+          inBacktick = false;
           flush();
           continue;
         }
-        if (ch === "$" && next === "(") {
-          flush();
+        if (bt % 2 === 0 && (next === '"' || next === "`")) {
+          cur += ch + next;
           i += 1;
           continue;
         }
+        inBacktick = true;
+        flush();
+        continue;
+      }
+      if (ch === '"') {
+        const bs = countPrecedingChars(str, i, "\\");
+        cur += ch;
+        if (bs % 2 === 0) {
+          quote = null;
+          inBacktick = false;
+        }
+        continue;
+      }
+      if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+        const sub = extractBalancedCommandSub(str, i, 0);
+        if (sub.inner.trim()) {
+          if (depth < 8) {
+            parts.push(...splitCommandSegmentsRespectingQuotes(sub.inner, depth + 1));
+          } else {
+            parts.push(sub.inner.trim());
+          }
+        }
+        i = sub.endIdx;
+        continue;
       }
       cur += ch;
       continue;
     }
 
+    if (ch === "`") {
+      const bs = countPrecedingChars(str, i, "\\");
+      const bt = countPrecedingChars(str, i, "`");
+      if (bs % 2 === 1) {
+        cur += ch;
+        continue;
+      }
+      if (bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
+        cur += ch + next;
+        i += 1;
+        continue;
+      }
+      flush();
+      continue;
+    }
+
     if (ch === '"' || ch === "'") {
+      if (countPrecedingChars(str, i, "\\") % 2 === 1) {
+        cur += ch;
+        continue;
+      }
       quote = ch;
       cur += ch;
       continue;
     }
 
-    if (ch === ";" || ch === "\n" || ch === "\r" || ch === "`") {
+    if (ch === ";" || ch === "\n" || ch === "\r") {
       flush();
       continue;
     }
-    if (ch === "$" && next === "(") {
-      flush();
-      i += 1;
+    if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+      const sub = extractBalancedCommandSub(str, i, 0);
+      if (sub.inner.trim()) {
+        if (depth < 8) {
+          parts.push(...splitCommandSegmentsRespectingQuotes(sub.inner, depth + 1));
+        } else {
+          parts.push(sub.inner.trim());
+        }
+      }
+      i = sub.endIdx;
       continue;
     }
     if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {

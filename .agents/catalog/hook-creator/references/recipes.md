@@ -203,19 +203,51 @@ process.stdin.on("end", () => {
   const provider = detectProvider(__filename, payload);
   const command = extractCommand(payload);
 
+  function tokenizeArgs(argsText) {
+    const tokens = [];
+    const re = /(?:"[^"]*"|'[^']*'|[^\s"']+)+/g;
+    let match;
+    while ((match = re.exec(argsText || "")) !== null) {
+      const cleaned = match[0]
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .replace(/["']/g, "")
+        .replace(/[)}]+$/, "");
+      if (cleaned) tokens.push(cleaned);
+    }
+    return tokens;
+  }
+
+  const WRAPPER_PREFIX_RE =
+    /^[\s({]*(?:(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+|(?:(?:\/[\w.-]+)+\/)?(?:sudo(?:\s+-[EHnPpsv])?|command(?:\s+-[pVv])?|nohup|env(?:\s+(?:-[i0]|-u\s+\S+))?))\s+)*\\?/;
+  const GIT_PUSH_RE =
+    /^(?:"[^"]*git(?:\.exe)?"|'[^']*git(?:\.exe)?'|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?git(?:\.exe)?)(?:\s+-[Cc](?:\s+|(?=\S))(?:"[^"]*"|'[^']*'|\S+))*\s+push\b(.*)$/i;
+
   const segments = command.split(/(?:;|\|\||&&|\||&|\r?\n|`|\$\()/);
   const isForcePush = segments.some((rawSeg) => {
-    const seg = rawSeg.trim();
-    const pushMatch = seg.match(
-      /^[\s({]*git(?:\.exe)?(?:\s+-[Cc](?:\s+|(?=\S))\S+)*\s+push\b(.*)$/i
-    );
+    const normalized = rawSeg.trim().replace(WRAPPER_PREFIX_RE, "");
+    const pushMatch = normalized.match(GIT_PUSH_RE);
     if (!pushMatch) return false;
-    const args = pushMatch[1] || "";
-    return (
-      /(?:^|\s)--(?:force(?:-(?:with-lease|if-includes)(?:=\S+)?)?|mirror)(?=$|\s)/i.test(args) ||
-      /(?:^|\s)-[a-zA-Z0-9]*f[a-zA-Z0-9]*(?=$|\s)/.test(args) ||
-      /(?:^|\s)["']?\+\S+/.test(args)
-    );
+    const tokens = tokenizeArgs(pushMatch[1]);
+    let afterDoubleDash = false;
+    for (const token of tokens) {
+      if (token === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (!afterDoubleDash) {
+        if (/^--(?:force(?:-(?:with-lease|if-includes)(?:=.*)?)?|mirror)$/i.test(token)) {
+          return true;
+        }
+        if (/^-[a-zA-Z0-9]*f[a-zA-Z0-9]*$/.test(token)) {
+          return true;
+        }
+        if (token.startsWith("-")) continue;
+      }
+      if (/^\+\S+/.test(token)) {
+        return true;
+      }
+    }
+    return false;
   });
 
   const resp = buildResponse(provider, isForcePush, isForcePush ? REASON : "");
