@@ -67,6 +67,8 @@ Active technical knowledge for Android, Kotlin, Compose, and platform-specific e
 
 The complete active set is defined by the 33 skills physically installed under `.agents/skills/`.
 
+> Active skills follow **progressive disclosure** (KB size budgets, `Use when...` frontmatter triggers, and zero orphan `references/` files) and **3-layer hybrid subagent loading** (minimal core preload in [`SUBAGENT_SKILLS.json`](workflow-initializer/references/SUBAGENT_SKILLS.json), `spec.md` `## Required Skills`, and JIT fallback backed by `static-audit.mjs --spec`), verified by [`tests/skills-hygiene.test.mjs`](../../tests/skills-hygiene.test.mjs).
+
 > External origin does not imply optional status. A skill created by an external expert can still be an active Foundation skill when it is installed under `.agents/skills/`.
 
 ---

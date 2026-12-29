@@ -38,6 +38,8 @@ Before modifying skills, catalog plugins, templates, or documentation, consult:
   - **Claude Code**: `Edit` and `Write`.
   - **Cursor**: `edit_file` (or `replace_file_content`).
 * **Language & Comments**: All documentation, KDoc comments, commit messages, and skill instructions **MUST be written in English**.
+  - **Human-First Concise Style**: Write code comments, KDoc, and documentation in short, direct, plain English—concrete facts, no inflated AI filler prose (*"seamlessly"*, *"comprehensive"*, *"leverages"*), explaining only non-obvious *why* or invariants.
+  - **Concept-First SSOT for Generated & Human Docs (`README.md`, `docs/*`, `CHANGELOG.md`)**: Explain the architectural concept, layer, or guarantee and link once to the canonical script, template, or code file. Never duplicate exhaustive literal lists of file paths, globs, dotfiles, or CLI flags in human-facing documentation.
 * **Skill Isolation (The Single Responsibility Principle for Agents)**: Each skill must be self-contained. A skill governing the UI layer (e.g., ViewModels) must not contain rules for the Data layer (e.g., Repositories). If a concept is dense, use the `references/` subfolder (extracted via `.md` files) to keep the main `SKILL.md` orchestrational and lightweight.
 * **Template Integrity**: When modifying `SKILL.md` files that generate templates (like `workflow-initializer`), ensure that nested markdown is properly escaped and bounded by valid code blocks (e.g., ` ```markdown `). Do not break the runtime execution flow of the initializer.
 * **Skill Modification Protocol**: Whenever adding, modifying, or deleting a skill:
