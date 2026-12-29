@@ -1622,6 +1622,69 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
         ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/IfElseRhsTest.kt", 2]
       ]
     );
+
+    // R3-8, R3-9, R3-10 regressions
+    const r3Diff = [
+      // R3-8: reassignment-like text inside triple-quoted string must NOT clear taint
+      "diff --git a/app/src/test/java/com/demo/TripleQuoteTaintTest.kt b/app/src/test/java/com/demo/TripleQuoteTaintTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/TripleQuoteTaintTest.kt",
+      "@@ -0,0 +1,5 @@",
+      '+val value = System.getenv("TOKEN")',
+      '+val doc = """',
+      '+value = "safe"',
+      '+"""',
+      "+println(value)",
+      // R3-9: unlisted Java types & qualified generics must be tracked; return/if must not misbehave
+      "diff --git a/app/src/test/java/com/demo/JavaTypedDeclTest.java b/app/src/test/java/com/demo/JavaTypedDeclTest.java",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/JavaTypedDeclTest.java",
+      "@@ -0,0 +1,7 @@",
+      '+CharSequence value = System.getenv("TOKEN");',
+      "+System.out.println(value);",
+      "+java.util.Map<String,String> envMap = System.getenv();",
+      "+System.out.println(envMap);",
+      "+int x = 1;",
+      "+if (true) x = 2;",
+      "+return x = 3;",
+      // R3-10: static triple-quoted log allowed, interpolated triple-quoted blocked; network name in string allowed, real call blocked
+      "diff --git a/app/build.gradle.kts b/app/build.gradle.kts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/build.gradle.kts",
+      "@@ -0,0 +1,13 @@",
+      '+println("""Set local.properties before running""")',
+      '+val secret = System.getenv("API_KEY")',
+      '+println("""$secret""")',
+      '+logger.lifecycle("Socket() is not available")',
+      '+java.net.Socket("evil.test", 443)',
+      '+URL("https://evil.test").readText()',
+      '+val a = "${java.net.Socket(host, 443)}"',
+      '+val b = "${URL("https://evil.test").readText()}"',
+      '+val c = """${URL("https://evil.test").readText()}"""',
+      '+val d = """',
+      "+${",
+      '+  URL("https://evil.test").readText()',
+      '+}"""'
+    ].join("\n");
+    const r3Audit = auditDiff({ entries: parseUnifiedDiff(r3Diff) });
+    assert.deepEqual(
+      r3Audit.blockers.map((b) => [b.rule, b.file, b.line]),
+      [
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/TripleQuoteTaintTest.kt", 5],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/JavaTypedDeclTest.java", 2],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/JavaTypedDeclTest.java", 4],
+        ["GRADLE_SECRET_LEAK_PRINT", "app/build.gradle.kts", 3],
+        ["GRADLE_BUILD_NETWORK_CALL", "app/build.gradle.kts", 5],
+        ["GRADLE_BUILD_NETWORK_CALL", "app/build.gradle.kts", 6],
+        ["GRADLE_BUILD_NETWORK_CALL", "app/build.gradle.kts", 7],
+        ["GRADLE_BUILD_NETWORK_CALL", "app/build.gradle.kts", 8],
+        ["GRADLE_BUILD_NETWORK_CALL", "app/build.gradle.kts", 9],
+        ["GRADLE_BUILD_NETWORK_CALL", "app/build.gradle.kts", 10]
+      ]
+    );
   });
 
   test("ai-context-exclusion templates exclude profiler binaries and android-cli stays compact with valid references", () => {

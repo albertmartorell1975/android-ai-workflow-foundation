@@ -501,9 +501,123 @@ function isInsideStringAt(text, targetIdx) {
   return quote !== null;
 }
 
+function isStaticTripleQuotedLiteral(trimmed) {
+  if (!trimmed.startsWith('"""') || !trimmed.endsWith('"""') || trimmed.length < 6) {
+    return false;
+  }
+  const closeIdx = trimmed.indexOf('"""', 3);
+  if (closeIdx === -1) return false;
+  let end = closeIdx + 3;
+  while (trimmed[end] === '"') end += 1;
+  if (end !== trimmed.length) return false;
+  return !trimmed.slice(3, end - 3).includes("$");
+}
+
 function isStaticStringLiteral(expr) {
   const trimmed = String(expr || "").trim();
-  return /^"(?:\\.|[^"\\$])*"$/.test(trimmed) || /^'(?:\\.|[^'\\])*'$/.test(trimmed);
+  return (
+    /^"(?:\\.|[^"\\$])*"$/.test(trimmed) ||
+    /^'(?:\\.|[^'\\])*'$/.test(trimmed) ||
+    isStaticTripleQuotedLiteral(trimmed)
+  );
+}
+
+function extractBalancedBraceExpr(text, openBraceIdx) {
+  let depth = 1;
+  let quote = null;
+  for (let i = openBraceIdx + 1; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1] || "";
+    if (quote === '"""') {
+      if (ch === '"' && next === '"' && text[i + 2] === '"') {
+        i += 2;
+        while (text[i + 1] === '"') i += 1;
+        quote = null;
+      }
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' && next === '"' && text[i + 2] === '"') {
+      quote = '"""';
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { inner: text.slice(openBraceIdx + 1, i), endIdx: i };
+      }
+    }
+  }
+  return { inner: text.slice(openBraceIdx + 1), endIdx: text.length - 1 };
+}
+
+function stripStringLiteralContents(text, depth = 0) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1] || "";
+    if (quote === '"""') {
+      if (ch === "$" && next === "{") {
+        const expr = extractBalancedBraceExpr(text, i + 1);
+        out += "${" + (depth < 4 ? stripStringLiteralContents(expr.inner, depth + 1) : expr.inner) + "}";
+        i = expr.endIdx;
+        continue;
+      }
+      if (ch === '"' && next === '"' && text[i + 2] === '"') {
+        out += '"""';
+        i += 2;
+        while (text[i + 1] === '"') {
+          i += 1;
+        }
+        quote = null;
+      }
+      continue;
+    }
+    if (quote) {
+      if (quote === '"' && ch === "$" && next === "{") {
+        const expr = extractBalancedBraceExpr(text, i + 1);
+        out += "${" + (depth < 4 ? stripStringLiteralContents(expr.inner, depth + 1) : expr.inner) + "}";
+        i = expr.endIdx;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        out += quote;
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' && next === '"' && text[i + 2] === '"') {
+      quote = '"""';
+      out += '"""';
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 function splitTopLevelArgs(inner) {
@@ -554,12 +668,26 @@ function extractBalancedParenContent(text, openParenIdx) {
   let quote = null;
   for (let i = openParenIdx; i < text.length; i += 1) {
     const ch = text[i];
+    const next = text[i + 1] || "";
+    if (quote === '"""') {
+      if (ch === '"' && next === '"' && text[i + 2] === '"') {
+        i += 2;
+        while (text[i + 1] === '"') i += 1;
+        quote = null;
+      }
+      continue;
+    }
     if (quote) {
       if (ch === "\\" && i + 1 < text.length) {
         i += 1;
         continue;
       }
       if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' && next === '"' && text[i + 2] === '"') {
+      quote = '"""';
+      i += 2;
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -593,6 +721,12 @@ function stripCommentsWithState(rawLine, state) {
     }
 
     if (state.stringState === '"""') {
+      if (ch === "$" && next === "{") {
+        const expr = extractBalancedBraceExpr(rawLine, i + 1);
+        out += rawLine.slice(i, expr.endIdx + 1);
+        i = expr.endIdx;
+        continue;
+      }
       if (ch === '"' && next === '"' && rawLine[i + 2] === '"') {
         out += '"""';
         i += 2;
@@ -608,6 +742,12 @@ function stripCommentsWithState(rawLine, state) {
     }
 
     if (state.stringState) {
+      if (state.stringState === '"' && ch === "$" && next === "{") {
+        const expr = extractBalancedBraceExpr(rawLine, i + 1);
+        out += rawLine.slice(i, expr.endIdx + 1);
+        i = expr.endIdx;
+        continue;
+      }
       out += ch;
       if (ch === "\\" && i + 1 < rawLine.length) {
         out += rawLine[i + 1];
@@ -718,6 +858,12 @@ function tokenizeStatementEvents(codeText) {
     const next = codeText[i + 1] || "";
 
     if (quote === '"""') {
+      if (ch === "$" && next === "{") {
+        const expr = extractBalancedBraceExpr(codeText, i + 1);
+        cur += codeText.slice(i, expr.endIdx + 1);
+        i = expr.endIdx;
+        continue;
+      }
       cur += ch;
       if (ch === '"' && next === '"' && codeText[i + 2] === '"') {
         cur += '""';
@@ -731,6 +877,12 @@ function tokenizeStatementEvents(codeText) {
       continue;
     }
     if (quote) {
+      if (quote === '"' && ch === "$" && next === "{") {
+        const expr = extractBalancedBraceExpr(codeText, i + 1);
+        cur += codeText.slice(i, expr.endIdx + 1);
+        i = expr.endIdx;
+        continue;
+      }
       cur += ch;
       if (ch === "\\" && i + 1 < codeText.length) {
         cur += codeText[i + 1];
@@ -825,6 +977,7 @@ function buildLogicalStatements(indexedLines) {
   let rhsBraceDepth = 0;
   let stmtHasTopLevelAssign = false;
   let linePrefix = "";
+  let quote = null;
 
   const flush = () => {
     if (curText.trim()) {
@@ -836,15 +989,20 @@ function buildLogicalStatements(indexedLines) {
     rhsBraceDepth = 0;
     stmtHasTopLevelAssign = false;
     linePrefix = "";
+    quote = null;
   };
 
   const scanLineForStmt = (code) => {
-    let quote = null;
     for (let j = 0; j < code.length; j += 1) {
       const ch = code[j];
       const prev = j > 0 ? code[j - 1] : "";
       const next = code[j + 1] || "";
       if (quote === '"""') {
+        if (ch === "$" && next === "{") {
+          const expr = extractBalancedBraceExpr(code, j + 1);
+          j = expr.endIdx;
+          continue;
+        }
         if (ch === '"' && next === '"' && code[j + 2] === '"') {
           j += 2;
           while (code[j + 1] === '"') j += 1;
@@ -853,6 +1011,11 @@ function buildLogicalStatements(indexedLines) {
         continue;
       }
       if (quote) {
+        if (quote === '"' && ch === "$" && next === "{") {
+          const expr = extractBalancedBraceExpr(code, j + 1);
+          j = expr.endIdx;
+          continue;
+        }
         if (ch === "\\" && j + 1 < code.length) {
           j += 1;
           continue;
@@ -897,13 +1060,16 @@ function buildLogicalStatements(indexedLines) {
         }
       }
     }
+    if (quote === '"' || quote === "'") {
+      quote = null;
+    }
   };
 
   for (let i = 0; i < cleaned.length; i += 1) {
     const { line, code } = cleaned[i];
     const trimmed = code.trim();
     if (!trimmed) {
-      if (curLines.length > 0 && parenDepth <= 0 && rhsBraceDepth <= 0) {
+      if (curLines.length > 0 && quote === null && parenDepth <= 0 && rhsBraceDepth <= 0) {
         const nextCode = findNextNonEmptyCode(i + 1);
         if (!nextCode.startsWith(".") && !curText.trim().endsWith(".")) {
           flush();
@@ -922,7 +1088,7 @@ function buildLogicalStatements(indexedLines) {
 
     scanLineForStmt(code);
 
-    if (parenDepth <= 0 && rhsBraceDepth <= 0) {
+    if (quote === null && parenDepth <= 0 && rhsBraceDepth <= 0) {
       const nextCode = findNextNonEmptyCode(i + 1);
       if (!nextCode.startsWith(".") && !trimmed.endsWith(".") && !trimmed.endsWith("=")) {
         flush();
@@ -999,8 +1165,39 @@ function isPureStaticPrintCall(stmtText) {
   return foundParenCall || foundGroovyCall;
 }
 
-const DECL_ASSIGN_RE =
-  /\b(?:val|var|def|(?:final\s+)?(?:String|File|Path|Any|Object|Properties))\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=(?!=)\s*([\s\S]+)$/;
+const JAVA_NON_TYPE_KEYWORDS = new Set([
+  "return", "throw", "if", "else", "while", "for", "do", "switch", "case", "default",
+  "new", "package", "import", "class", "interface", "object", "enum", "fun", "yield",
+  "await", "assert", "try", "catch", "finally", "synchronized", "when", "in", "is",
+  "as", "by", "where", "super", "this", "true", "false", "null", "void",
+  "val", "var", "def"
+]);
+
+const DECL_PREFIX_PATTERN =
+  "(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\\([^)\\n]*\\))?\\s+)*(?:(?:private|public|protected|internal|static|final|const|lateinit|open|override|inline)\\s+)*";
+
+const KOTLIN_DECL_ASSIGN_RE = new RegExp(
+  `^${DECL_PREFIX_PATTERN}(?:val|var|def)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?::[^=]+)?=(?!=)\\s*([\\s\\S]+)$`
+);
+
+const JAVA_TYPED_DECL_ASSIGN_RE = new RegExp(
+  `^${DECL_PREFIX_PATTERN}([A-Za-z_][A-Za-z0-9_.]*(?:<[^<>\\n]{1,80}>)?(?:\\[\\s*\\])*)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*([\\s\\S]+)$`
+);
+
+function matchDeclarationAssign(subText) {
+  const km = subText.match(KOTLIN_DECL_ASSIGN_RE);
+  if (km) {
+    return { varName: km[1], rhs: km[2], isDecl: true };
+  }
+  const jm = subText.match(JAVA_TYPED_DECL_ASSIGN_RE);
+  if (jm) {
+    const rawType = jm[1].split("<")[0].split("[")[0].toLowerCase();
+    if (!JAVA_NON_TYPE_KEYWORDS.has(rawType)) {
+      return { varName: jm[2], rhs: jm[3], isDecl: true };
+    }
+  }
+  return null;
+}
 
 const BARE_REASSIGN_RE =
   /^(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*([\s\S]+)$/;
@@ -1210,8 +1407,9 @@ export function auditDiff({
                 message: "Indirect secret leakage guard: Gradle build script prints/logs sensitive properties or environment values to stdout."
               });
             }
+            const codeOnlySubText = stripStringLiteralContents(subText);
             if (
-              /(?:\.openConnection\s*\(|\bURL\s*\([^)]*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\.toURL\s*\(\s*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\bHttpURLConnection\b|\bHttpClient\.new(?:HttpClient|Builder)\s*\(|\bOkHttpClient\s*\(|\b(?:java\.net\.)?Socket\s*\()/i.test(subText)
+              /(?:\.openConnection\s*\(|\bURL\s*\([^)]*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\.toURL\s*\(\s*\)\s*\.(?:openStream|openConnection|readText|readBytes)\b|\bHttpURLConnection\b|\bHttpClient\.new(?:HttpClient|Builder)\s*\(|\bOkHttpClient\s*\(|\b(?:java\.net\.)?Socket\s*\()/i.test(codeOnlySubText)
             ) {
               blockers.push({
                 rule: "GRADLE_BUILD_NETWORK_CALL",
@@ -1266,14 +1464,13 @@ export function auditDiff({
           }
 
           // Update scoped taint for both declarations and bare reassignments
-          const declMatch = subText.match(DECL_ASSIGN_RE);
-          const bareMatch = !declMatch ? subText.match(BARE_REASSIGN_RE) : null;
-          const assignMatch = declMatch || bareMatch;
-          if (assignMatch) {
-            const varName = assignMatch[1];
-            const rhs = assignMatch[2].trim();
+          const declAssign = matchDeclarationAssign(subText);
+          const bareMatch = !declAssign ? subText.match(BARE_REASSIGN_RE) : null;
+          if (declAssign || bareMatch) {
+            const varName = declAssign ? declAssign.varName : bareMatch[1];
+            const rhs = (declAssign ? declAssign.rhs : bareMatch[2]).trim();
             const normRhs = normalizeSecretSeparators(rhs);
-            const isDecl = Boolean(declMatch);
+            const isDecl = Boolean(declAssign);
             const secretTainted =
               SECRET_VALUE_SOURCE_RE.test(rhs) ||
               (FILE_READ_CALL_RE.test(rhs) &&
