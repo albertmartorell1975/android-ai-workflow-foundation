@@ -1,6 +1,6 @@
 ---
 name: foundation-evolve
-description: Automates the synchronization of new or modified skills from a working project to the AI Workflow Foundation repository.
+description: Promote new or modified project skills to the Android AI Workflow Foundation repository and govern skill pruning. Use when any file under .agents/skills/ is added, edited, or deleted, or when asked to evolve, sync, or prune Foundation skills and subagent templates.
 metadata:
   author: Albert Martorell Garcia
   version: 1.3.1
@@ -37,3 +37,8 @@ When the user asks to "evolve the foundation" with a specific skill:
 9. **Final Notification & Action**:
    - Notify the user that the foundation has evolved and the changes are live on GitHub.
    - **MANDATORY**: Instruct the user to run `npx skills update` in their other projects to receive the new skill.
+
+## Skill Pruning & Evolution Governance
+
+- **Deterministic-First:** Whenever a recurring rule can be enforced mechanically (lint, compiler error, `static-audit.mjs`, or a `node:test` check), prefer a 0-token deterministic check over adding prose to a `SKILL.md`.
+- **Pragmatic A/B Pruning:** Before adding or keeping verbose guidance in a skill, confirm it prevents a real observed failure mode on target models rather than theoretical noise. Keep `SKILL.md` concise within the KB size budget by moving examples and extended tables into `references/`. Retire redundant prose only when A/B evidence shows target models consistently follow the rule without it.

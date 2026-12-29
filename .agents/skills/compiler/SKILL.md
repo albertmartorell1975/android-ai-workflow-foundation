@@ -1,6 +1,6 @@
 ---
 name: compiler
-description: Centralized project verification and compilation engine. Handles Gradle Sync, Lint, Compilation, and Deployment.
+description: Project verification and Gradle compilation gate. Use when running Gradle Sync, lint, unit tests (testDebugUnitTest lintDebug), builds, Roborazzi/Jacoco/Dokka checks, Room schema checks, or validating modified Markdown links before completing any Android task.
 metadata:
   author: Albert Martorell Garcia
   version: 1.2.0
@@ -65,3 +65,7 @@ When executing a deterministic, non-interactive project verification gate (such 
 - A task is NOT complete if any command in this skill fails.
 - All Android resources (XML) must have their IDs and references verified through this skill.
 - **Governance Verification**: When modifying `.md` files, agents MUST verify that all internal links and file references are valid, resolvable, and case-sensitive according to the filesystem.
+
+## References
+
+- **For local Gradle and Android CLI command reference:** read [references/commands.md](references/commands.md).
