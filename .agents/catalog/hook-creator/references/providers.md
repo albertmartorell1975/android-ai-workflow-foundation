@@ -13,7 +13,7 @@ This document defines the exact lifecycle hooks specifications, event mappings, 
 | :--- | :--- | :--- | :--- |
 | **Config File** | `.claude/settings.json` | `.agents/hooks.json` | `.cursor/hooks.json` |
 | **Scripts Directory** | `.claude/hooks/` | `.agents/hooks/` | `.cursor/hooks/` |
-| **Pre-Tool / Pre-Shell** | `PreToolUse` | `PreToolUse` | `beforeShellExecution` |
+| **Pre-Tool / Pre-Shell** | `PreToolUse` | `PreToolUse` | `beforeShellExecution`, `preToolUse` |
 | **Post-Tool / Post-Shell** | `PostToolUse`, `PostToolUseFailure` | `PostToolUse` | `afterShellExecution` |
 | **Turn / Session Events** | `SessionStart`, `SessionEnd`, `Stop`, `UserPromptSubmit` | `SessionStart`, `Stop`, `PreInvocation`, `PostInvocation` | `beforeSubmitPrompt`, `afterResponse` |
 | **Matcher Syntax** | Tool name regex (`Bash`, `Edit\|Write`, `mcp__.*`) | Tool name string/regex (`run_command`, `*`) | Event-specific target |
@@ -60,6 +60,9 @@ This document defines the exact lifecycle hooks specifications, event mappings, 
   }
 }
 ```
+
+> [!WARNING]
+> **Never put narrow `"if"` prefix filters on security hooks** (such as `block-rm-rf.js` or `protect-harness-files.js`): compound commands like `true && rm -rf /` bypass narrow command-prefix `"if"` rules. Reserve `"if"` strictly for convenience/lint hooks like `check-commit.js`, or omit `"if"` and parse segments inside the hook script.
 
 * **Input format (stdin)**:
   ```json
@@ -153,7 +156,8 @@ This document defines the exact lifecycle hooks specifications, event mappings, 
   "hooks": {
     "beforeShellExecution": [
       {
-        "command": "node .cursor/hooks/check-commit.js"
+        "command": "node .cursor/hooks/check-commit.js",
+        "failClosed": true
       }
     ],
     "afterShellExecution": [

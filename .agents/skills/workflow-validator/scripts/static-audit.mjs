@@ -24,6 +24,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { auditIndirectSecretLeaks } from "./secret-leak-audit.mjs";
+
 const DEFAULT_MAX_TESTS_PER_CLASS = 3;
 const DEFAULT_MAX_ADDED_TESTS = 6;
 
@@ -510,7 +512,17 @@ export function auditDiff({
     const isJava = lower.endsWith(".java");
     const isCode = isKotlin || isJava;
     const isMainSource = /(?:^|\/)src\/main\//.test(lower);
-    const isTestSource = /(?:^|\/)src\/test\//.test(lower) || lower.endsWith("test.kt");
+    const isTestSource =
+      /(?:^|\/)src\/test\//.test(lower) || (!isMainSource && lower.endsWith("test.kt"));
+    const isAnyTestSource =
+      isTestSource ||
+      /(?:^|\/)src\/(?:test|androidtest|functionaltest|integrationtest)[a-z0-9_]*\//.test(lower) ||
+      (!isMainSource && /test\.(?:kt|java)$/.test(lower));
+    const isGroovyGradle = lower.endsWith(".gradle");
+    const isGradleBuildScript =
+      isGroovyGradle ||
+      lower.endsWith(".gradle.kts") ||
+      (/(?:^|\/)(?:buildsrc|build-logic|gradle\/plugins)\/.*\.(?:kt|java)$/.test(lower) && !isAnyTestSource);
     const isDomainOrUseCases =
       /(?:^|\/)(?:domain|usecases)\/src\/main\//.test(lower);
     const isDataMain = /(?:^|\/)data\/src\/main\//.test(lower);
@@ -542,7 +554,7 @@ export function auditDiff({
       });
     }
 
-    const fullContent = isCode ? readFile(file) : null;
+    const fullContent = isCode || isGradleBuildScript ? readFile(file) : null;
     const fullLines = typeof fullContent === "string" ? fullContent.split(/\r?\n/) : [];
     const fileHasSuspend = typeof fullContent === "string" && /\bsuspend\s+fun\b/.test(fullContent);
     const fileHasSingleton = typeof fullContent === "string" && /@Singleton\b/.test(fullContent);
@@ -574,6 +586,20 @@ export function auditDiff({
     }
 
     let addedTestsInFile = 0;
+
+    // Indirect child-process secret leakage & build-time network guards (logical multi-line statements + scoped taint tracking)
+    if (isGradleBuildScript || isAnyTestSource) {
+      auditIndirectSecretLeaks({
+        file,
+        isGradleBuildScript,
+        isGroovyGradle,
+        isAnyTestSource,
+        fullLines,
+        addedLines: entry.addedLines,
+        blockers,
+        warnings
+      });
+    }
 
     for (const { line, text } of entry.addedLines) {
       const trimmed = text.trim();
