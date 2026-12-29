@@ -462,6 +462,30 @@ function countPrecedingChars(str, idx, target) {
   return count;
 }
 
+function findClosedBacktickEnd(str, startIdx) {
+  let innerQuote = null;
+  for (let k = startIdx + 1; k < str.length; k += 1) {
+    const c = str[k];
+    if (c === "`" && countPrecedingChars(str, k, "\\") % 2 === 0) {
+      return innerQuote === null ? k : -1;
+    }
+    if (innerQuote === "'") {
+      if (c === "'") innerQuote = null;
+      continue;
+    }
+    if (innerQuote === '"') {
+      if (c === '"' && countPrecedingChars(str, k, "\\") % 2 === 0) {
+        innerQuote = null;
+      }
+      continue;
+    }
+    if ((c === '"' || c === "'") && countPrecedingChars(str, k, "\\") % 2 === 0) {
+      innerQuote = c;
+    }
+  }
+  return -1;
+}
+
 function extractBalancedCommandSub(str, startIdx, subDepth = 0) {
   let depth = 1;
   let innerQuote = null;
@@ -487,7 +511,7 @@ function extractBalancedCommandSub(str, startIdx, subDepth = 0) {
         if (countPrecedingChars(str, j, "\\") % 2 === 0) innerQuote = null;
         continue;
       }
-      if (c === "$" && nxt === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+      if (c === "$" && nxt === "(") {
         if (subDepth < 16) {
           const nested = extractBalancedCommandSub(str, j, subDepth + 1);
           j = nested.endIdx;
@@ -513,7 +537,7 @@ function extractBalancedCommandSub(str, startIdx, subDepth = 0) {
       innerQuote = c;
       continue;
     }
-    if (c === "$" && nxt === "(" && countPrecedingChars(str, j, "\\") % 2 === 0) {
+    if (c === "$" && nxt === "(") {
       if (subDepth < 16) {
         const nested = extractBalancedCommandSub(str, j, subDepth + 1);
         j = nested.endIdx;
@@ -568,7 +592,7 @@ function stripQuotedText(str) {
         inBacktick = true;
         continue;
       }
-      if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+      if (ch === "$" && next === "(") {
         const sub = extractBalancedCommandSub(str, i, 0);
         i = sub.endIdx;
         continue;
@@ -583,10 +607,17 @@ function stripQuotedText(str) {
     if (ch === "`") {
       const bs = countPrecedingChars(str, i, "\\");
       const bt = countPrecedingChars(str, i, "`");
-      if (bs % 2 === 0 && bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
-        out += ch + next;
-        i += 1;
-        continue;
+      if (bs % 2 === 0) {
+        const closeIdx = findClosedBacktickEnd(str, i);
+        if (closeIdx >= 0) {
+          i = closeIdx;
+          continue;
+        }
+        if (bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
+          out += ch + next;
+          i += 1;
+          continue;
+        }
       }
     }
 
@@ -662,7 +693,7 @@ function splitCommandSegmentsRespectingQuotes(str, depth = 0) {
         }
         continue;
       }
-      if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+      if (ch === "$" && next === "(") {
         const sub = extractBalancedCommandSub(str, i, 0);
         if (sub.inner.trim()) {
           if (depth < 8) {
@@ -683,6 +714,20 @@ function splitCommandSegmentsRespectingQuotes(str, depth = 0) {
       const bt = countPrecedingChars(str, i, "`");
       if (bs % 2 === 1) {
         cur += ch;
+        continue;
+      }
+      const closeIdx = findClosedBacktickEnd(str, i);
+      if (closeIdx >= 0) {
+        flush();
+        const inner = str.slice(i + 1, closeIdx);
+        if (inner.trim()) {
+          if (depth < 8) {
+            parts.push(...splitCommandSegmentsRespectingQuotes(inner, depth + 1));
+          } else {
+            parts.push(inner.trim());
+          }
+        }
+        i = closeIdx;
         continue;
       }
       if (bt % 2 === 0 && (next === '"' || next === "'" || next === "`")) {
@@ -708,7 +753,7 @@ function splitCommandSegmentsRespectingQuotes(str, depth = 0) {
       flush();
       continue;
     }
-    if (ch === "$" && next === "(" && countPrecedingChars(str, i, "\\") % 2 === 0) {
+    if (ch === "$" && next === "(") {
       const sub = extractBalancedCommandSub(str, i, 0);
       if (sub.inner.trim()) {
         if (depth < 8) {

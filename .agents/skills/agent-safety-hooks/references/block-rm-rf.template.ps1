@@ -237,6 +237,35 @@ function Get-PrecedingCharCount {
     return $count
 }
 
+function Find-ClosedBacktickEnd {
+    param(
+        [string]$Text,
+        [int]$StartIndex
+    )
+    $innerQuote = [char]0
+    for ($k = $StartIndex + 1; $k -lt $Text.Length; $k++) {
+        $c = $Text[$k]
+        if ($c -eq '`' -and (((Get-PrecedingCharCount -Text $Text -Index $k -Target '\') % 2) -eq 0)) {
+            if ($innerQuote -eq [char]0) { return $k }
+            return -1
+        }
+        if ($innerQuote -eq "'") {
+            if ($c -eq "'") { $innerQuote = [char]0 }
+            continue
+        }
+        if ($innerQuote -eq '"') {
+            if ($c -eq '"' -and (((Get-PrecedingCharCount -Text $Text -Index $k -Target '\') % 2) -eq 0)) {
+                $innerQuote = [char]0
+            }
+            continue
+        }
+        if (($c -eq '"' -or $c -eq "'") -and (((Get-PrecedingCharCount -Text $Text -Index $k -Target '\') % 2) -eq 0)) {
+            $innerQuote = $c
+        }
+    }
+    return -1
+}
+
 function Get-BalancedCommandSub {
     param(
         [string]$Text,
@@ -268,7 +297,7 @@ function Get-BalancedCommandSub {
                 }
                 continue
             }
-            if ($c -eq '$' -and $nxt -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+            if ($c -eq '$' -and $nxt -eq '(') {
                 if ($SubDepth -lt 16) {
                     $nested = Get-BalancedCommandSub -Text $Text -StartIndex $j -SubDepth ($SubDepth + 1)
                     $j = $nested.EndIndex
@@ -292,7 +321,7 @@ function Get-BalancedCommandSub {
             $innerQuote = $c
             continue
         }
-        if ($c -eq '$' -and $nxt -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $j -Target '\') % 2) -eq 0)) {
+        if ($c -eq '$' -and $nxt -eq '(') {
             if ($SubDepth -lt 16) {
                 $nested = Get-BalancedCommandSub -Text $Text -StartIndex $j -SubDepth ($SubDepth + 1)
                 $j = $nested.EndIndex
@@ -347,7 +376,7 @@ function Remove-QuotedText {
                 $inBacktick = $true
                 continue
             }
-            if ($ch -eq '$' -and $next -eq '(' -and (((Get-PrecedingCharCount -Text $Text -Index $i -Target '\') % 2) -eq 0)) {
+            if ($ch -eq '$' -and $next -eq '(') {
                 $sub = Get-BalancedCommandSub -Text $Text -StartIndex $i -SubDepth 0
                 $i = $sub.EndIndex
                 continue
@@ -361,11 +390,18 @@ function Remove-QuotedText {
         if ($ch -eq '`') {
             $bs = Get-PrecedingCharCount -Text $Text -Index $i -Target '\'
             $bt = Get-PrecedingCharCount -Text $Text -Index $i -Target '`'
-            if ((($bs % 2) -eq 0) -and (($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq "'" -or $next -eq '`')) {
-                [void]$sb.Append($ch)
-                [void]$sb.Append($next)
-                $i++
-                continue
+            if (($bs % 2) -eq 0) {
+                $closeIdx = Find-ClosedBacktickEnd -Text $Text -StartIndex $i
+                if ($closeIdx -ge 0) {
+                    $i = $closeIdx
+                    continue
+                }
+                if ((($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq "'" -or $next -eq '`')) {
+                    [void]$sb.Append($ch)
+                    [void]$sb.Append($next)
+                    $i++
+                    continue
+                }
             }
         }
         if ($ch -eq '"' -or $ch -eq "'") {
@@ -436,7 +472,7 @@ function Split-CommandSegmentsRespectingQuotes {
                 }
                 continue
             }
-            if ($ch -eq '$' -and $next -eq '(' -and (((Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\') % 2) -eq 0)) {
+            if ($ch -eq '$' -and $next -eq '(') {
                 $sub = Get-BalancedCommandSub -Text $InputStr -StartIndex $i -SubDepth 0
                 if (-not [string]::IsNullOrWhiteSpace($sub.Inner)) {
                     if ($Depth -lt 8) {
@@ -458,6 +494,24 @@ function Split-CommandSegmentsRespectingQuotes {
             $bt = Get-PrecedingCharCount -Text $InputStr -Index $i -Target '`'
             if (($bs % 2) -eq 1) {
                 [void]$cur.Append($ch)
+                continue
+            }
+            $closeIdx = Find-ClosedBacktickEnd -Text $InputStr -StartIndex $i
+            if ($closeIdx -ge 0) {
+                $piece = $cur.ToString().Trim()
+                if (-not [string]::IsNullOrWhiteSpace($piece)) { $parts.Add($piece) }
+                [void]$cur.Clear()
+                $inner = $InputStr.Substring($i + 1, $closeIdx - ($i + 1))
+                if (-not [string]::IsNullOrWhiteSpace($inner)) {
+                    if ($Depth -lt 8) {
+                        foreach ($innerPart in (Split-CommandSegmentsRespectingQuotes -InputStr $inner -Depth ($Depth + 1))) {
+                            $parts.Add($innerPart)
+                        }
+                    } else {
+                        $parts.Add($inner.Trim())
+                    }
+                }
+                $i = $closeIdx
                 continue
             }
             if ((($bt % 2) -eq 0) -and ($next -eq '"' -or $next -eq "'" -or $next -eq '`')) {
@@ -486,7 +540,7 @@ function Split-CommandSegmentsRespectingQuotes {
             [void]$cur.Clear()
             continue
         }
-        if ($ch -eq '$' -and $next -eq '(' -and (((Get-PrecedingCharCount -Text $InputStr -Index $i -Target '\') % 2) -eq 0)) {
+        if ($ch -eq '$' -and $next -eq '(') {
             $sub = Get-BalancedCommandSub -Text $InputStr -StartIndex $i -SubDepth 0
             if (-not [string]::IsNullOrWhiteSpace($sub.Inner)) {
                 if ($Depth -lt 8) {
@@ -940,11 +994,17 @@ function Test-CommandSafety {
         # 5. Destructive git push (--force, --force-with-lease, -f, --mirror, +refspec, deleting main|master|develop)
         if ($trimmed -match $gitPushCmdRe) {
             $pushTokens = Get-ShellTokens -ArgsText $Matches[1]
+            $pushValueFlagRe = '(?i)^(?:--push-option|--repo|--receive-pack|--exec)$'
             $afterDoubleDash = $false
             $sawDeleteFlag = $false
-            foreach ($tok in $pushTokens) {
-                if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+            for ($pi = 0; $pi -lt $pushTokens.Count; $pi++) {
+                $tok = $pushTokens[$pi]
+                if ((-not $afterDoubleDash) -and ($tok -eq "--")) { $afterDoubleDash = $true; continue }
                 if (-not $afterDoubleDash) {
+                    if ($tok -match $pushValueFlagRe) {
+                        $pi++
+                        continue
+                    }
                     if ($tok -match '(?i)^--force(?:-(?:with-lease|if-includes)(?:=.*)?)?$') {
                         return "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push --force', '--force-with-lease', or '--force-if-includes') is strictly prohibited."
                     }
@@ -957,6 +1017,7 @@ function Test-CommandSafety {
                             return "Blocked by Android AI Workflow Foundation safety hook: Executing force push ('git push -f') is strictly prohibited."
                         }
                         if ($flags.Contains("d")) { $sawDeleteFlag = $true }
+                        if ($flags.EndsWith("o")) { $pi++ }
                         continue
                     }
                     if ($tok -match '(?i)^--delete$') { $sawDeleteFlag = $true; continue }

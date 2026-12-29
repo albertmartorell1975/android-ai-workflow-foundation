@@ -222,6 +222,7 @@ process.stdin.on("end", () => {
   const GIT_PUSH_RE =
     /^(?:"[^"]*git(?:\.exe)?"|'[^']*git(?:\.exe)?'|(?:(?:\/[\w.-]+)+\/|[A-Za-z]:[\\/](?:[\w .-]+[\\/])+)?git(?:\.exe)?)(?:\s+-[Cc](?:\s+|(?=\S))(?:"[^"]*"|'[^']*'|\S+))*\s+push\b(.*)$/i;
 
+  const VALUE_FLAG_RE = /^(?:--push-option|--repo|--receive-pack|--exec)$/i;
   const segments = command.split(/(?:;|\|\||&&|\||&|\r?\n|`|\$\()/);
   const isForcePush = segments.some((rawSeg) => {
     const normalized = rawSeg.trim().replace(WRAPPER_PREFIX_RE, "");
@@ -229,8 +230,9 @@ process.stdin.on("end", () => {
     if (!pushMatch) return false;
     const tokens = tokenizeArgs(pushMatch[1]);
     let afterDoubleDash = false;
-    for (const token of tokens) {
-      if (token === "--") {
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (!afterDoubleDash && token === "--") {
         afterDoubleDash = true;
         continue;
       }
@@ -240,6 +242,10 @@ process.stdin.on("end", () => {
         }
         if (/^-[a-zA-Z0-9]*f[a-zA-Z0-9]*$/.test(token)) {
           return true;
+        }
+        if (VALUE_FLAG_RE.test(token) || /^-[a-zA-Z0-9]*o$/.test(token)) {
+          i += 1;
+          continue;
         }
         if (token.startsWith("-")) continue;
       }
