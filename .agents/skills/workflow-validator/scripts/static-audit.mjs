@@ -579,7 +579,6 @@ function extractBalancedParenContent(text, openParenIdx) {
 
 function stripCommentsWithState(rawLine, state) {
   let out = "";
-  let quote = null;
   for (let i = 0; i < rawLine.length; i += 1) {
     const ch = rawLine[i];
     const next = rawLine[i + 1] || "";
@@ -593,19 +592,43 @@ function stripCommentsWithState(rawLine, state) {
       continue;
     }
 
-    if (quote) {
+    if (state.stringState === '"""') {
+      if (ch === '"' && next === '"' && rawLine[i + 2] === '"') {
+        out += '"""';
+        i += 2;
+        while (rawLine[i + 1] === '"') {
+          out += '"';
+          i += 1;
+        }
+        state.stringState = null;
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (state.stringState) {
       out += ch;
       if (ch === "\\" && i + 1 < rawLine.length) {
         out += rawLine[i + 1];
         i += 1;
         continue;
       }
-      if (ch === quote) quote = null;
+      if (ch === state.stringState) {
+        state.stringState = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' && next === '"' && rawLine[i + 2] === '"') {
+      state.stringState = '"""';
+      out += '"""';
+      i += 2;
       continue;
     }
 
     if (ch === '"' || ch === "'") {
-      quote = ch;
+      state.stringState = ch;
       out += ch;
       continue;
     }
@@ -622,6 +645,9 @@ function stripCommentsWithState(rawLine, state) {
     }
 
     out += ch;
+  }
+  if (state.stringState === '"' || state.stringState === "'") {
+    state.stringState = null;
   }
   return out;
 }
@@ -666,11 +692,16 @@ function scanUnquotedDelimiters(codeText) {
   return { parenDelta, braceDelta, leadingCloseBraces };
 }
 
+const ASSIGN_LHS_RE =
+  /^\s*(?:(?:val|var|def|(?:final\s+)?(?:String|File|Path|Any|Object|Properties))\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*:[^=]+)?|(?:this\.)?[A-Za-z_][A-Za-z0-9_]*)\s*$/;
+
 function tokenizeStatementEvents(codeText) {
   const events = [];
   let cur = "";
   let quote = null;
   let parenDepth = 0;
+  let hasTopLevelAssign = false;
+  let rhsBraceDepth = 0;
 
   const flushCode = () => {
     const trimmed = cur.trim();
@@ -678,10 +709,27 @@ function tokenizeStatementEvents(codeText) {
       events.push({ kind: "code", text: trimmed });
     }
     cur = "";
+    hasTopLevelAssign = false;
   };
 
   for (let i = 0; i < codeText.length; i += 1) {
     const ch = codeText[i];
+    const prev = i > 0 ? codeText[i - 1] : "";
+    const next = codeText[i + 1] || "";
+
+    if (quote === '"""') {
+      cur += ch;
+      if (ch === '"' && next === '"' && codeText[i + 2] === '"') {
+        cur += '""';
+        i += 2;
+        while (codeText[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        }
+        quote = null;
+      }
+      continue;
+    }
     if (quote) {
       cur += ch;
       if (ch === "\\" && i + 1 < codeText.length) {
@@ -692,11 +740,25 @@ function tokenizeStatementEvents(codeText) {
       if (ch === quote) quote = null;
       continue;
     }
+    if (ch === '"' && next === '"' && codeText[i + 2] === '"') {
+      quote = '"""';
+      cur += '"""';
+      i += 2;
+      continue;
+    }
     if (ch === '"' || ch === "'") {
       quote = ch;
       cur += ch;
       continue;
     }
+
+    if (rhsBraceDepth > 0) {
+      cur += ch;
+      if (ch === "{") rhsBraceDepth += 1;
+      else if (ch === "}") rhsBraceDepth -= 1;
+      continue;
+    }
+
     if (ch === "(") {
       parenDepth += 1;
       cur += ch;
@@ -708,11 +770,23 @@ function tokenizeStatementEvents(codeText) {
       continue;
     }
     if (parenDepth === 0) {
+      if (ch === "=" && next !== "=" && prev !== "!" && prev !== "<" && prev !== ">" && prev !== "=") {
+        if (ASSIGN_LHS_RE.test(cur)) {
+          hasTopLevelAssign = true;
+        }
+        cur += ch;
+        continue;
+      }
       if (ch === ";") {
         flushCode();
         continue;
       }
       if (ch === "{") {
+        if (hasTopLevelAssign) {
+          rhsBraceDepth = 1;
+          cur += ch;
+          continue;
+        }
         flushCode();
         events.push({ kind: "push" });
         continue;
@@ -730,7 +804,7 @@ function tokenizeStatementEvents(codeText) {
 }
 
 function buildLogicalStatements(indexedLines) {
-  const commentState = { inBlockComment: false };
+  const commentState = { inBlockComment: false, stringState: null };
   const cleaned = indexedLines.map(({ line, text }) => ({
     line,
     code: stripCommentsWithState(text, commentState)
@@ -748,6 +822,9 @@ function buildLogicalStatements(indexedLines) {
   let curText = "";
   let curLines = [];
   let parenDepth = 0;
+  let rhsBraceDepth = 0;
+  let stmtHasTopLevelAssign = false;
+  let linePrefix = "";
 
   const flush = () => {
     if (curText.trim()) {
@@ -756,13 +833,77 @@ function buildLogicalStatements(indexedLines) {
     curText = "";
     curLines = [];
     parenDepth = 0;
+    rhsBraceDepth = 0;
+    stmtHasTopLevelAssign = false;
+    linePrefix = "";
+  };
+
+  const scanLineForStmt = (code) => {
+    let quote = null;
+    for (let j = 0; j < code.length; j += 1) {
+      const ch = code[j];
+      const prev = j > 0 ? code[j - 1] : "";
+      const next = code[j + 1] || "";
+      if (quote === '"""') {
+        if (ch === '"' && next === '"' && code[j + 2] === '"') {
+          j += 2;
+          while (code[j + 1] === '"') j += 1;
+          quote = null;
+        }
+        continue;
+      }
+      if (quote) {
+        if (ch === "\\" && j + 1 < code.length) {
+          j += 1;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' && next === '"' && code[j + 2] === '"') {
+        quote = '"""';
+        j += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (rhsBraceDepth > 0) {
+        if (ch === "{") rhsBraceDepth += 1;
+        else if (ch === "}") rhsBraceDepth -= 1;
+        continue;
+      }
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+      else if (parenDepth === 0) {
+        if (ch === "=" && next !== "=" && prev !== "!" && prev !== "<" && prev !== ">" && prev !== "=") {
+          if (ASSIGN_LHS_RE.test(linePrefix)) {
+            stmtHasTopLevelAssign = true;
+          }
+          linePrefix = "";
+        } else if (ch === ";") {
+          stmtHasTopLevelAssign = false;
+          linePrefix = "";
+        } else if (ch === "{") {
+          if (stmtHasTopLevelAssign) {
+            rhsBraceDepth = 1;
+          }
+          linePrefix = "";
+        } else if (ch === "}") {
+          linePrefix = "";
+        } else {
+          linePrefix += ch;
+        }
+      }
+    }
   };
 
   for (let i = 0; i < cleaned.length; i += 1) {
     const { line, code } = cleaned[i];
     const trimmed = code.trim();
     if (!trimmed) {
-      if (curLines.length > 0 && parenDepth <= 0) {
+      if (curLines.length > 0 && parenDepth <= 0 && rhsBraceDepth <= 0) {
         const nextCode = findNextNonEmptyCode(i + 1);
         if (!nextCode.startsWith(".") && !curText.trim().endsWith(".")) {
           flush();
@@ -779,9 +920,9 @@ function buildLogicalStatements(indexedLines) {
       curLines = [line];
     }
 
-    parenDepth += scanUnquotedDelimiters(code).parenDelta;
+    scanLineForStmt(code);
 
-    if (parenDepth <= 0) {
+    if (parenDepth <= 0 && rhsBraceDepth <= 0) {
       const nextCode = findNextNonEmptyCode(i + 1);
       if (!nextCode.startsWith(".") && !trimmed.endsWith(".") && !trimmed.endsWith("=")) {
         flush();
@@ -807,17 +948,21 @@ function getActiveTaintedSet(scopes) {
 }
 
 function setScopedVar(scopes, name, isTainted, isDeclaration) {
+  const currentIdx = scopes.length - 1;
   if (isDeclaration) {
-    scopes[scopes.length - 1].set(name, isTainted);
+    scopes[currentIdx].set(name, isTainted);
     return;
   }
-  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+  for (let i = currentIdx; i >= 0; i -= 1) {
     if (scopes[i].has(name)) {
+      if (i < currentIdx && !isTainted) {
+        return;
+      }
       scopes[i].set(name, isTainted);
       return;
     }
   }
-  scopes[scopes.length - 1].set(name, isTainted);
+  scopes[currentIdx].set(name, isTainted);
 }
 
 const PRINT_CALL_OPEN_RE =

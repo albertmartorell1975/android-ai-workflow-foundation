@@ -1503,6 +1503,125 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
     ].join("\n");
     const inlineScopeAudit = auditDiff({ entries: parseUnifiedDiff(inlineScopeDiff) });
     assert.deepEqual(inlineScopeAudit.blockers, []);
+
+    // 9. Round 2 regressions (R2-4 multi-line string state, R2-5 RHS expression blocks, R2-6 nested reassignment cannot clear outer taint)
+    const r2Diff = [
+      "diff --git a/app/src/test/java/com/demo/RawStringTest.kt b/app/src/test/java/com/demo/RawStringTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/RawStringTest.kt",
+      "@@ -0,0 +1,4 @@",
+      '+val doc = """',
+      "+/*",
+      '+"""',
+      '+println(System.getenv("TOKEN"))',
+      "diff --git a/app/src/test/java/com/demo/RhsBlockTest.kt b/app/src/test/java/com/demo/RhsBlockTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/RhsBlockTest.kt",
+      "@@ -0,0 +1,6 @@",
+      '+val value = run { System.getenv("TOKEN") }',
+      "+println(value)",
+      "+val multi = run {",
+      '+    System.getenv("TOKEN")',
+      "+}",
+      "+println(multi)",
+      "diff --git a/app/build.gradle.kts b/app/build.gradle.kts",
+      "--- a/app/build.gradle.kts",
+      "+++ b/app/build.gradle.kts",
+      "@@ -1,0 +1,5 @@",
+      '+val value = run { System.getenv("TOKEN") }',
+      "+println(value)",
+      '+var apiKey = project.findProperty("apiKey")',
+      '+if (false) { apiKey = "safe" }',
+      "+println(apiKey)",
+      "diff --git a/app/src/test/java/com/demo/ConditionalClearTest.kt b/app/src/test/java/com/demo/ConditionalClearTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/ConditionalClearTest.kt",
+      "@@ -0,0 +1,9 @@",
+      '+var value = System.getenv("TOKEN")',
+      '+if (false) { value = "safe" }',
+      "+println(value)",
+      '+var p = "local.properties"',
+      '+if (false) { p = "safe.txt" }',
+      "+File(p).readText()",
+      '+var cleared = System.getenv("TOKEN")',
+      '+cleared = "safe"',
+      "+println(cleared)"
+    ].join("\n");
+    const r2Audit = auditDiff({ entries: parseUnifiedDiff(r2Diff) });
+    assert.deepEqual(
+      r2Audit.blockers.map((b) => [b.rule, b.file, b.line]),
+      [
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/RawStringTest.kt", 4],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/RhsBlockTest.kt", 2],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/RhsBlockTest.kt", 6],
+        ["GRADLE_SECRET_LEAK_PRINT", "app/build.gradle.kts", 2],
+        ["GRADLE_SECRET_LEAK_PRINT", "app/build.gradle.kts", 5],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/ConditionalClearTest.kt", 3],
+        ["TEST_SECRET_FILE_READ", "app/src/test/java/com/demo/ConditionalClearTest.kt", 6]
+      ]
+    );
+
+    // 10. Expression-body functions (`@Test fun ... = runTest { ... }`), 4-quote raw string terminators, and unclosed single-line quotes
+    const exprBodyFull = [
+      "@Test fun loadsUser() = runTest {",
+      '    val text = File("local.properties").readText()',
+      "    assertEquals(1, 1)",
+      "}"
+    ].join("\n");
+    const exprBodyDiff = [
+      "diff --git a/app/src/test/java/com/demo/ExprBodyTest.kt b/app/src/test/java/com/demo/ExprBodyTest.kt",
+      "--- a/app/src/test/java/com/demo/ExprBodyTest.kt",
+      "+++ b/app/src/test/java/com/demo/ExprBodyTest.kt",
+      "@@ -3,0 +3,1 @@",
+      "+    assertEquals(1, 1)",
+      "diff --git a/app/src/test/java/com/demo/ExprBodyClearTest.kt b/app/src/test/java/com/demo/ExprBodyClearTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/ExprBodyClearTest.kt",
+      "@@ -0,0 +1,5 @@",
+      "+@Test fun loadsUser() = runTest {",
+      '+    var x = System.getenv("CI")',
+      '+    x = "safe"',
+      "+    println(x)",
+      "+}",
+      "diff --git a/app/src/test/java/com/demo/ExprBodyScopeTest.kt b/app/src/test/java/com/demo/ExprBodyScopeTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/ExprBodyScopeTest.kt",
+      "@@ -0,0 +1,2 @@",
+      '+fun a() = runTest { val r = System.getenv("TOKEN") }',
+      "+fun b() { println(r) }",
+      "diff --git a/app/src/test/java/com/demo/FourQuoteTest.kt b/app/src/test/java/com/demo/FourQuoteTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/FourQuoteTest.kt",
+      "@@ -0,0 +1,3 @@",
+      '+val s = """hello""""',
+      '+println(System.getenv("TOKEN"))',
+      '+val s2 = """hello""""; println(System.getenv("TOKEN2"))',
+      "diff --git a/app/src/test/java/com/demo/IfElseRhsTest.kt b/app/src/test/java/com/demo/IfElseRhsTest.kt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/app/src/test/java/com/demo/IfElseRhsTest.kt",
+      "@@ -0,0 +1,2 @@",
+      '+val value = if (true) { "a" } else { System.getenv("TOKEN") }',
+      "+println(value)"
+    ].join("\n");
+    const exprBodyAudit = auditDiff({
+      entries: parseUnifiedDiff(exprBodyDiff),
+      readFile: (rel) => (rel.endsWith("ExprBodyTest.kt") ? exprBodyFull : null)
+    });
+    assert.deepEqual(
+      exprBodyAudit.blockers.map((b) => [b.rule, b.file, b.line]),
+      [
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/FourQuoteTest.kt", 2],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/FourQuoteTest.kt", 3],
+        ["TEST_SECRET_LEAK_PRINT", "app/src/test/java/com/demo/IfElseRhsTest.kt", 2]
+      ]
+    );
   });
 
   test("ai-context-exclusion templates exclude profiler binaries and android-cli stays compact with valid references", () => {
