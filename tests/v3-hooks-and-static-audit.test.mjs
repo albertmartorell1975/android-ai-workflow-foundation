@@ -8,10 +8,12 @@ import { fileURLToPath } from "node:url";
 
 import {
   auditDiff,
+  detectTriggeredSkillsFromDiff,
   extractTopLevelKotlinTypes,
   findRoomMigrationRanges,
   hasNonNullableReferenceField,
   parseLintXml,
+  parseRequiredSkillsFromSpec,
   parseUnifiedDiff
 } from "../.agents/skills/workflow-validator/scripts/static-audit.mjs";
 
@@ -1726,8 +1728,291 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
         "utf8"
       )
     );
-    assert.ok(subagentSkills["workflow-implementer"].includes("android-cli"));
-    assert.ok(subagentSkills["workflow-validator"].includes("android-cli"));
-    assert.ok(!subagentSkills["workflow-planner"].includes("android-cli"));
+    assert.deepEqual(subagentSkills, {
+      "workflow-planner": ["workflow-planner"],
+      "workflow-implementer": ["workflow-implementer", "compiler", "kotlin-style"],
+      "workflow-validator": ["workflow-validator", "compiler", "kotlin-style"]
+    });
+
+    const expectedRoutedSkills = [
+      "android-cli",
+      "room-schema-governance",
+      "hilt",
+      "viewmodel-architecture-governance",
+      "repository-pattern-governance",
+      "compose-modifier-and-layout-style",
+      "compose-navigation-architecture",
+      "android-intent-security",
+      "testing-setup"
+    ];
+    for (const providerFile of ["claude.md", "cursor.md", "gemini.md"]) {
+      const tpl = fs.readFileSync(
+        path.join(REPO_ROOT, ".agents/skills/workflow-initializer/references/subagents", providerFile),
+        "utf8"
+      );
+      for (const skill of expectedRoutedSkills) {
+        assert.ok(
+          tpl.includes(`\`${skill}\``),
+          `Subagent template ${providerFile} JIT routing table missing skill: ${skill}`
+        );
+      }
+    }
+  });
+
+  test("parseRequiredSkillsFromSpec and detectTriggeredSkillsFromDiff support 3-layer hybrid skill loading", () => {
+    const richSpec = [
+      "# Feature Specification: Offline Cache",
+      "## 1. Source Feature",
+      "* id: offline-cache",
+      "## 2. Required Skills",
+      "- `room-schema-governance` — adds migration and Room DAO",
+      "* **hilt** — wires `@HiltViewModel`",
+      "1. repository-pattern-governance — adds `schema` migration cache",
+      "- `.agents/skills/compose-state-hoisting/SKILL.md` — hoists screen state",
+      "- [android-intent-security](.agents/skills/android-intent-security/SKILL.md) — audits `PendingIntent`",
+      "- None — placeholder ignored",
+      "- N/A",
+      "- room-schema-governance",
+      "Prose line mentioning testing-setup should be ignored.",
+      "## 3. Goal, Non-Goals & Acceptance Scenarios",
+      "- `adaptive` — belongs to another section, must be ignored"
+    ].join("\n");
+
+    assert.deepEqual(parseRequiredSkillsFromSpec(richSpec), [
+      "android-intent-security",
+      "compose-state-hoisting",
+      "hilt",
+      "repository-pattern-governance",
+      "room-schema-governance"
+    ]);
+
+    const legacySpec = "# Feature Specification: Legacy\n## 1. Goal\n- `hilt`\n";
+    assert.deepEqual(parseRequiredSkillsFromSpec(legacySpec), []);
+    assert.deepEqual(parseRequiredSkillsFromSpec(""), []);
+
+    const fullDiff = [
+      "diff --git a/data/src/main/kotlin/UserDao.kt b/data/src/main/kotlin/UserDao.kt",
+      "new file mode 100644",
+      "+++ b/data/src/main/kotlin/UserDao.kt",
+      "@@ -0,0 +1,2 @@",
+      "+@Dao",
+      "+interface UserDao",
+      "diff --git a/data/src/main/kotlin/UserRepositoryImpl.kt b/data/src/main/kotlin/UserRepositoryImpl.kt",
+      "new file mode 100644",
+      "+++ b/data/src/main/kotlin/UserRepositoryImpl.kt",
+      "@@ -0,0 +1,2 @@",
+      "+@Binds",
+      "+abstract fun bind(): UserRepository",
+      "diff --git a/app/src/main/kotlin/MainViewModel.kt b/app/src/main/kotlin/MainViewModel.kt",
+      "new file mode 100644",
+      "+++ b/app/src/main/kotlin/MainViewModel.kt",
+      "@@ -0,0 +1,3 @@",
+      "+class MainViewModel : ViewModel() {",
+      "+    val uiState: StateFlow<String> = MutableStateFlow(\"\")",
+      "+    fun load() = withContext(Dispatchers.Default) {}",
+      "+}",
+      "diff --git a/app/src/main/kotlin/MainScreen.kt b/app/src/main/kotlin/MainScreen.kt",
+      "new file mode 100644",
+      "+++ b/app/src/main/kotlin/MainScreen.kt",
+      "@@ -0,0 +1,9 @@",
+      "+@Composable",
+      "+fun MainScreen(modifier: Modifier = Modifier) {",
+      "+    val count by remember { mutableStateOf(0) }",
+      "+    LaunchedEffect(count) {}",
+      "+    NavHost(rememberNavController()) {}",
+      "+    Column(modifier.imePadding()) {",
+      "+        val w: WindowSizeClass",
+      "+        Text(MaterialTheme.colorScheme.primary.toString())",
+      "+    }",
+      "+}",
+      "diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml",
+      "+++ b/app/src/main/AndroidManifest.xml",
+      "@@ -1,0 +1,1 @@",
+      '+<activity android:exported="true" />',
+      "diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml",
+      "+++ b/gradle/libs.versions.toml",
+      "@@ -1,0 +1,1 @@",
+      '+room = "2.7.0"',
+      "diff --git a/settings.gradle.kts b/settings.gradle.kts",
+      "+++ b/settings.gradle.kts",
+      "@@ -1,0 +1,1 @@",
+      '+include(":feature:home")',
+      "diff --git a/app/src/test/kotlin/MainViewModelTest.kt b/app/src/test/kotlin/MainViewModelTest.kt",
+      "new file mode 100644",
+      "+++ b/app/src/test/kotlin/MainViewModelTest.kt",
+      "@@ -0,0 +1,1 @@",
+      "+class MainViewModelTest"
+    ].join("\n");
+
+    const detected = detectTriggeredSkillsFromDiff(parseUnifiedDiff(fullDiff));
+    assert.deepEqual(detected, [
+      "adaptive",
+      "android-intent-security",
+      "compose-modifier-and-layout-style",
+      "compose-navigation-architecture",
+      "compose-side-effects",
+      "compose-state-authoring",
+      "compose-state-hoisting",
+      "dependency-manager",
+      "design-system-governance",
+      "edge-to-edge",
+      "hilt",
+      "kotlin-coroutines-structured-concurrency",
+      "kotlin-flow-state-event-modeling",
+      "module-architecture-governance",
+      "repository-pattern-governance",
+      "room-schema-governance",
+      "testing-setup",
+      "viewmodel-architecture-governance"
+    ]);
+
+    // Non-Composable file + comment-only lines (//, KDoc, block, XML) + settings.gradle.kts without include/project must NOT false-positive
+    const cleanNonComposeDiff = [
+      "diff --git a/domain/src/main/kotlin/Helper.kt b/domain/src/main/kotlin/Helper.kt",
+      "new file mode 100644",
+      "+++ b/domain/src/main/kotlin/Helper.kt",
+      "@@ -0,0 +1,8 @@",
+      "+// @Entity @HiltViewModel LaunchedEffect",
+      "+/** Uses @Dao and RoomDatabase in docs */",
+      "+ * @Binds ViewModel() StateFlow",
+      "+val url = \"https://example.com\" // @Provides",
+      "+fun remember(x: Int) = Box(x)",
+      "+class ModifierHelper(val modifier: Modifier)",
+      "+",
+      "diff --git a/app/src/main/res/layout/sample.xml b/app/src/main/res/layout/sample.xml",
+      "+++ b/app/src/main/res/layout/sample.xml",
+      "@@ -1,0 +1,3 @@",
+      "+<!--",
+      "+  android:exported=\"true\" PendingIntent",
+      "+-->",
+      "diff --git a/build.gradle.kts b/build.gradle.kts",
+      "+++ b/build.gradle.kts",
+      "@@ -1,0 +1,1 @@",
+      '+println("unrelated")'
+    ].join("\n");
+    assert.deepEqual(detectTriggeredSkillsFromDiff(parseUnifiedDiff(cleanNonComposeDiff)), []);
+
+    // Canonical Nav3/adaptive, WindowInsetsRulers, and trailing-lambda Column { ... }
+    const modernComposeDiff = [
+      "diff --git a/app/src/main/kotlin/AdaptivePane.kt b/app/src/main/kotlin/AdaptivePane.kt",
+      "new file mode 100644",
+      "+++ b/app/src/main/kotlin/AdaptivePane.kt",
+      "@@ -0,0 +1,8 @@",
+      "+@Composable",
+      "+fun AdaptivePane() {",
+      "+    Column {",
+      "+        val strategy = ListDetailSceneStrategy()",
+      "+        val cols = GridCells.Adaptive(200.dp)",
+      "+        val r = WindowInsetsRulers.Ime",
+      "+    }",
+      "+}"
+    ].join("\n");
+    assert.deepEqual(detectTriggeredSkillsFromDiff(parseUnifiedDiff(modernComposeDiff)), [
+      "adaptive",
+      "compose-modifier-and-layout-style",
+      "edge-to-edge"
+    ]);
+
+    // End-to-end CLI `--spec` advisory tests (always exit 0 for skill advisories)
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-spec-routing-"));
+    const git = (args) =>
+      execFileSync("git", args, {
+        cwd: tmpRepo,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      }).trim();
+
+    try {
+      git(["init", "-b", "feature/routing"]);
+      git(["config", "user.email", "test@foundation.local"]);
+      git(["config", "user.name", "Foundation Test"]);
+      fs.writeFileSync(path.join(tmpRepo, "README.md"), "base\n", "utf8");
+      git(["add", "."]);
+      git(["commit", "-m", "chore: base"]);
+
+      fs.mkdirSync(path.join(tmpRepo, "app/src/main/kotlin"), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, "docs/features/routing"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpRepo, "app/src/main/kotlin/SampleEntity.kt"),
+        "package com.demo\n@Entity\ndata class SampleEntity(val id: Int)\n",
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "app/src/main/AndroidManifest.xml"),
+        "<manifest><application><activity android:name=\".Main\" android:exported=\"false\" /></application></manifest>\n",
+        "utf8"
+      );
+      git(["add", "app/"]);
+
+      // 1. Complete spec -> no UNDECLARED_DIFF_SKILLS, exit 0
+      const completeSpecPath = path.join(tmpRepo, "docs/features/routing/spec-complete.md");
+      fs.writeFileSync(
+        completeSpecPath,
+        "# Spec\n## Required Skills\n- `room-schema-governance` — entity\n- `android-intent-security` — manifest\n",
+        "utf8"
+      );
+      const completeRun = spawnSync(
+        process.execPath,
+        [STATIC_AUDIT_SCRIPT, "--base", "feature/routing", "--cwd", tmpRepo, "--spec", completeSpecPath, "--json"],
+        { encoding: "utf8" }
+      );
+      assert.equal(completeRun.status, 0, `Complete spec must exit 0: ${completeRun.stderr}`);
+      const completeJson = JSON.parse(completeRun.stdout);
+      assert.deepEqual(completeJson.triggeredSkills, ["android-intent-security", "room-schema-governance"]);
+      assert.deepEqual(completeJson.undeclaredSkills, []);
+
+      // 2. Incomplete spec missing both skills -> UNDECLARED_DIFF_SKILLS reported, exit 0
+      const missingSpecPath = path.join(tmpRepo, "docs/features/routing/spec-missing.md");
+      fs.writeFileSync(
+        missingSpecPath,
+        "# Spec\n## Required Skills\n- `hilt` — extra declared skill is a no-op\n",
+        "utf8"
+      );
+      const missingRunText = spawnSync(
+        process.execPath,
+        [STATIC_AUDIT_SCRIPT, "--base", "feature/routing", "--cwd", tmpRepo, "--spec", missingSpecPath],
+        { encoding: "utf8" }
+      );
+      assert.equal(missingRunText.status, 0, "UNDECLARED_DIFF_SKILLS must be non-blocking (exit 0)");
+      assert.ok(missingRunText.stdout.includes("TRIGGERED_DIFF_SKILLS=android-intent-security,room-schema-governance"));
+      assert.ok(missingRunText.stdout.includes("UNDECLARED_DIFF_SKILLS=android-intent-security,room-schema-governance"));
+
+      // 3. Without --spec -> emits TRIGGERED_DIFF_SKILLS and zero UNDECLARED_DIFF_SKILLS, exit 0
+      const noSpecRun = spawnSync(
+        process.execPath,
+        [STATIC_AUDIT_SCRIPT, "--base", "feature/routing", "--cwd", tmpRepo, "--json"],
+        { encoding: "utf8" }
+      );
+      assert.equal(noSpecRun.status, 0);
+      const noSpecJson = JSON.parse(noSpecRun.stdout);
+      assert.deepEqual(noSpecJson.triggeredSkills, ["android-intent-security", "room-schema-governance"]);
+      assert.deepEqual(noSpecJson.undeclaredSkills, []);
+
+      // 4. Legacy spec without ## Required Skills -> graceful fallback (exit 0 + advisory)
+      const legacySpecPath = path.join(tmpRepo, "docs/features/routing/spec-legacy.md");
+      fs.writeFileSync(legacySpecPath, "# Legacy Spec\n## 1. Goal\nAdd entity and manifest entry.\n", "utf8");
+      const legacyRun = spawnSync(
+        process.execPath,
+        [STATIC_AUDIT_SCRIPT, "--base", "feature/routing", "--cwd", tmpRepo, "--spec", legacySpecPath, "--json"],
+        { encoding: "utf8" }
+      );
+      assert.equal(legacyRun.status, 0);
+      const legacyJson = JSON.parse(legacyRun.stdout);
+      assert.deepEqual(legacyJson.triggeredSkills, ["android-intent-security", "room-schema-governance"]);
+      assert.deepEqual(legacyJson.undeclaredSkills, ["android-intent-security", "room-schema-governance"]);
+
+      // 5. Non-existent --spec path -> graceful fallback (exit 0, no error, no UNDECLARED_DIFF_SKILLS)
+      const missingFileRun = spawnSync(
+        process.execPath,
+        [STATIC_AUDIT_SCRIPT, "--base", "feature/routing", "--cwd", tmpRepo, "--spec", "docs/does-not-exist.md", "--json"],
+        { encoding: "utf8" }
+      );
+      assert.equal(missingFileRun.status, 0);
+      const missingFileJson = JSON.parse(missingFileRun.stdout);
+      assert.deepEqual(missingFileJson.triggeredSkills, ["android-intent-security", "room-schema-governance"]);
+      assert.deepEqual(missingFileJson.undeclaredSkills, []);
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
   });
 });
