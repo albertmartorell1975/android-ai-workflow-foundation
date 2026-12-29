@@ -49,9 +49,9 @@ When the Foundation releases new or updated skills, propagate them to a consumin
 | **Claude Code** | `.claude/agents/workflow-*.md` | `.claude/settings.json` + `.claude/hooks/*.js` | `.claude/settings.json` |
 | **Cursor** | `.cursor/agents/workflow-*.md` | `.cursor/hooks.json` + `.cursor/hooks/*.js` | `.cursorignore` |
 
-* **🛡 Automated Safety Hooks (installed out of the box, fail-closed on malformed JSON):**
-  * `block-rm-rf.js`: Blocks destructive shell commands (`rm -rf`, `git reset --hard`, `git clean -f`, force pushes, and autonomous `gh pr merge`) as well as shell secret-read/exfiltration attempts (`local.properties`, `.env*`, `keystore.properties`, keystores, `service-account*.json`), while preserving safe non-piped worktree hydration (`cp`/`Copy-Item`, existence checks, `git check-ignore`).
-  * `protect-harness-files.js`: Scoped strictly to subagent worktrees (`.worktrees/{impl,val,doc,wt}-*`) to block file-edit or shell mutations against protected governance, hook, and CI files (`.agents/`, `.claude/`, `.cursor/`, `.github/workflows/`, `AGENTS.md`, `CONSTRAINTS.md`), as well as deterministic Android CLI subagent boundaries (`android signals`, `android auth`, standalone `android profiler heapdump`, and `profiler`/`preview` outputs outside `build/outputs/` or OS temp), with zero interference on the root workspace or Parallel Wave worktrees.
+* **🛡 Automated Safety Hooks (installed out of the box, fail-closed on malformed JSON — full threat model in [docs/security.md](docs/security.md)):**
+  * `block-rm-rf.js`: Blocks destructive shell operations, force pushes & protected-branch deletion, autonomous `gh pr merge`, CLI token extraction, dangerous Git config persistence overrides, developer-machine `$HOME` credential/profile access (with zero copy exemption, preserving project-root `gradle.properties`), and project secret-read/exfiltration attempts — while keeping safe local worktree hydration and `.env` templates working.
+  * `protect-harness-files.js`: Unconditionally prevents AI file-edit tools from mutating developer-machine credentials or shell startup profiles, and inside subagent worktrees (`.worktrees/{impl,val,doc,wt}-*`) isolates governance/hook/CI files, enforces Android CLI subagent boundaries, and blocks outbound network tools, external cloud/package CLIs, and full environment dumps — with zero interference on the root workspace or Parallel Wave worktrees.
   * `check-agents-size.js`: Fail-closed guard that blocks `git commit` if `AGENTS.md` exceeds **120 lines or 6 KB** to prevent context rot.
   * `check-progress-size.js`: Fail-closed guard that blocks `git commit` if `PROGRESS.md` exceeds **80 lines or 4 KB**, keeping it as a compact live handoff board rather than an unbounded session diary.
   * *Custom hooks:* Project-specific hooks can be authored on demand using `@hook-creator` from the optional catalog.
@@ -120,14 +120,16 @@ flowchart TD
 
 ## 🧩 Android Stack, Guardrails & Pragmatic Testing
 
-The Foundation ships **32 active skills** under `.agents/skills/` and **29 optional catalog plugins** under `.agents/catalog/` (see the [Canonical Skills Index](.agents/skills/README.md)):
+The Foundation ships **33 active skills** under `.agents/skills/` and **29 optional catalog plugins** under `.agents/catalog/` (see the [Canonical Skills Index](.agents/skills/README.md)), kept lean via **progressive disclosure** and **3-layer hybrid skill loading**:
+
+* **3-Layer Hybrid Skill Loading & Progressive Disclosure (v3.6.0):** Subagents preload only minimal core role skills from [`SUBAGENT_SKILLS.json`](.agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json), load feature-scoped `## Required Skills` from `spec.md`, and fall back to a compact JIT routing table plus non-blocking `static-audit.mjs --spec` diff advisories (`TRIGGERED_DIFF_SKILLS` / `UNDECLARED_DIFF_SKILLS`). KB size budgets, frontmatter triggers, preload ceilings, and zero orphan `references/` files are enforced deterministically by [`tests/skills-hygiene.test.mjs`](tests/skills-hygiene.test.mjs).
 
 * **Supported Module Topologies:**
   * **Layer-Based** (small/medium apps): `:domain`, `:usecases`, `:data`, `:app`.
   * **Feature-First** (scalable/multi-team): `:<feature>:{domain,usecases,data,presentation}`, `:core:*`, `:app`.
 * **Opinionated Engineering Stack:** Kotlin, Clean Architecture & SOLID, MVVM with Hybrid UI State, Repository SSOT with typed `DomainError`, **Hilt**, **Room** (non-destructive & unapplied-PR migration discipline), and **Jetpack Compose** (adaptive layouts, edge-to-edge, state hoisting, side effects).
 * **Pragmatic Testing & Zero-Token Auditing:**
-  * **Deterministic zero-token static audit (`static-audit.mjs`):** Runs diff-scoped blockers (`exit 1`), full-file `@Test` budget enforcement on modified test classes, hunk-filtered Android Lint XML inspection, forbidden-zone KDoc detection, and non-blocking `[PRE-EXISTING INFO]` before LLM review begins.
+  * **Deterministic zero-token static audit (`static-audit.mjs`):** Runs diff-scoped blockers (`exit 1`), full-file `@Test` budget enforcement on modified test classes, hunk-filtered Android Lint XML inspection, forbidden-zone KDoc detection, non-blocking diff-based skill advisories (`--spec`), and non-blocking `[PRE-EXISTING INFO]` before LLM review begins.
   * **Closed, high-value test budget (0–6 `@Test` per feature):** Pure JVM unit tests (JUnit + Manual Fakes + `MainDispatcherRule` + Turbine) planned upfront in `spec.md` only for layers with real branching, calculations, error mapping, multi-source orchestration, ViewModel state transitions, or `SavedStateHandle(mapOf(...))` cold-restoration (**0 tests** by default on boilerplate or 1:1 pass-through layers).
   * **Opt-in scoped mutation testing (PITest):** Pure Kotlin/JVM modules (`:domain`, `:usecases`, `:data`) support opt-in targeted PITest runs on touched production classes to expose weak assertions without rigid numeric score thresholds.
   * **Zero bloat:** No Robolectric screen tests, no mocking frameworks (`MockK`/`Mockito`) over domain interfaces, and no trivial tests—every test is audited for falsifiability and non-trivial value.

@@ -49,7 +49,7 @@ flowchart TD
 | Role | Calls `image-generator`? | Exact Responsibility |
 | :--- | :---: | :--- |
 | **Main Agent (`build-brief`)** | **Yes** | Generates 1–3 directional concepts into `docs/design/concepts/` before locking `DESIGN.md`. |
-| **Planner (`workflow-planner`)** | **No** | Declares `Visual Assets Plan` table in `spec.md` §4 (file, role, engine, palette, transparency). |
+| **Planner (`workflow-planner`)** | **No** | Declares `Visual Assets Plan` table in `spec.md` §5 (file, role, engine, palette, transparency). |
 | **Orchestrator** *(pre-checkpoint)* | **Yes** *(Primary)* | Generates Lot 1 (1–3 PNGs) into `docs/features/<id>/ui/resources/` **before** pausing so human approves `spec.md` + visuals in **one checkpoint**. |
 | **Implementer** | **Exception only** | Converts approved PNGs to `.webp` and authors `VectorDrawable` XML. Calls `image-generator` only in fully autonomous mode when explicitly authorized in `spec.md`. |
 | **Validator** | **Never** | Strictly read-only: audits zero `ui/screens/` in `res/drawable/`, `.webp` format & size (`< 150 KB`), no rasterized simple UI icons, and proper A11y `contentDescription`. |

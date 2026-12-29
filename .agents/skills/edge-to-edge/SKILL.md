@@ -1,9 +1,6 @@
 ---
 name: edge-to-edge
-description: Use this skill to migrate your Jetpack Compose app to add adaptive edge-to-edge
-  support and troubleshoot common issues. Use this skill to fix UI components (like
-  buttons or lists) that are obscured by or overlapping with the navigation bar or
-  status bar, fix IME insets, and fix system bar legibility.
+description: Migrate Jetpack Compose apps to adaptive edge-to-edge layout and troubleshoot inset overlap. Use when adding enableEdgeToEdge(), handling WindowInsets/safeDrawingPadding/imePadding/WindowInsetsRulers, setting adjustResize, fixing obscured buttons, FABs, lists (contentPadding), TextFields, full-screen Dialogs, or fixing system bar icon legibility and navigation bar contrast.
 license: Complete terms in LICENSE.txt
 metadata:
   author: Google LLC
@@ -20,407 +17,67 @@ metadata:
 ## Prerequisites
 
 - Project **MUST** use Android Jetpack Compose.
-- Project **MUST** target SDK 35 or later. If the SDK is lower than 35, increase the SDK to 35.
+- Project **MUST** target SDK 35 or later (raise `targetSdk` to 35 if lower).
 
-## Step 1: plan
+## Step 1: Plan
 
-1. Locate and analyze all Activity classes to detect which have existing edge-to-edge support. For every Activity without edge-to-edge, plan to make each Activity edge-to-edge.
-2. In each Activity, Locate and analyze all lists and FAB components to detect which have existing edge-to-edge support. For every component without edge-to-edge support, plan to make each of these components edge-to-edge.
-3. In each Activity, scan for `TextField`, `OutlinedTextField`, or `BasicTextField`. If found, then you **MUST** verify the IME doesn't hide the input field by following the IME section of this skill.
+1. Find all `Activity` classes without edge-to-edge support and plan to migrate each.
+2. Find all lists and FABs in each `Activity` without edge-to-edge support.
+3. Scan each `Activity` for `TextField`, `OutlinedTextField`, or `BasicTextField`; if found, verify the IME never hides the input field.
 
-## Step 2: add edge-to-edge support
+## Step 2: Enable Edge-to-Edge
 
-1. Add `enableEdgeToEdge` before `setContent` in `onCreate` in each Activity that does not already call `enableEdgeToEdge`.
-2. Add `android:windowSoftInputMode="adjustResize"` in the AndroidManifest.xml for all Activities that use a soft keyboard.
+1. Call `enableEdgeToEdge()` before `setContent` in `onCreate` of every `Activity` missing it.
+2. Set `android:windowSoftInputMode="adjustResize"` in `AndroidManifest.xml` for every `Activity` using a soft keyboard. **Do NOT** use deprecated `SOFT_INPUT_ADJUST_RESIZE`.
 
-## Step 3: apply insets
+## Step 3: Apply Insets (Pick ONE Method to Avoid Double Padding)
 
-- The app **MUST** apply system insets, or align content to rulers, so critical
-  UI remains tappable. Choose only one method to avoid double padding:
-
-  1. **PREFERRED:** When available, use `Scaffold`s and pass `PaddingValues` to the content lambda.
-
-
-  ```kotlin
-  Scaffold { innerPadding ->
-      // innerPadding accounts for system bars and any Scaffold components
-      LazyColumn(
-          modifier = Modifier
-              .fillMaxSize()
-              .consumeWindowInsets(innerPadding),
-          contentPadding = innerPadding
-      ) { /* Content */ }
-  }
-  ```
-
-  <br />
-
-  1. **PREFERRED:** When available, use the automatic inset handling or padding modifiers in material components.
-
-     - Material 3 Components manages safe areas for its own components, including:
-       - `TopAppBar`
-       - `SmallTopAppBar`
-       - `CenterAlignedTopAppBar`
-       - `MediumTopAppBar`
-       - `LargeTopAppBar`
-       - `BottomAppBar`
-       - `ModalDrawerSheet`
-       - `DismissibleDrawerSheet`
-       - `PermanentDrawerSheet`
-       - `ModalBottomSheet`
-       - `NavigationBar`
-       - `NavigationRail`
-     - For Material 2 Components, use the `windowInsets`parameter to apply insets manually for `BottomAppBar`, `TopAppBar` and `BottomNavigation`. **DO NOT** apply padding to the parent container; instead, pass insets directly to the App Bar component. Applying padding to the parent container prevents the App Bar background from drawing into the system bar area. For example, for `TopAppBar`, choose only one of the following options:
-       1. **PREFERRED:** `TopAppBar(windowInsets = AppBarDefaults.topAppBarWindowInsets)`
-       2. `TopAppBar(windowInsets = WindowInsets.systemBars.exclude(WindowInsets.navigationBars))`
-       3. `TopAppBar(windowInsets = WindowInsets.systemBars.add(WindowInsets.captionBar))`
-  2. For components outside a Scaffold, use padding modifiers, such as `Modifier.safeDrawingPadding()` or `Modifier.windowInsetsPadding(WindowInsets.safeDrawing)`.
-
-
-     ```kotlin
-     Box(
-         modifier = Modifier
-             .fillMaxSize()
-             .safeDrawingPadding()
-     ) {
-         Button(
-             onClick = {},
-             modifier = Modifier.align(Alignment.BottomCenter)
-         ) {
-             Text("Login")
-         }
-     }
-     ```
-
-     <br />
-
-  3. For deeply nested components with excessive padding, use `WindowInsetsRulers` (e.g. `Modifier.fitInside(WindowInsetsRulers.SafeDrawing.current)`). See the *IME* section for a code sample.
-
-  4. When you need an element (e.g. a custom header or decorative scrim) to
-     equal the dimensions of a system bar, use inset size modifiers (e.g.
-     `Modifier.windowInsetsTopHeight(WindowInsets.systemBars)`).
-     See the *Lists* section for a code sample.
+1. **PREFERRED — `Scaffold` `PaddingValues`:** Pass `innerPadding` to content and call `.consumeWindowInsets(innerPadding)`.
+2. **PREFERRED — Material automatic inset handling:**
+   - **Material 3** manages safe areas automatically for: `TopAppBar`, `SmallTopAppBar`, `CenterAlignedTopAppBar`, `MediumTopAppBar`, `LargeTopAppBar`, `BottomAppBar`, `ModalDrawerSheet`, `DismissibleDrawerSheet`, `PermanentDrawerSheet`, `ModalBottomSheet`, `NavigationBar`, `NavigationRail`.
+   - **Material 2:** Pass `windowInsets` directly to `TopAppBar`, `BottomAppBar`, and `BottomNavigation`. **Do NOT** pad the parent container (that stops the bar background from drawing behind system bars). For `TopAppBar`, pick one:
+     - Preferred: `AppBarDefaults.topAppBarWindowInsets`
+     - `WindowInsets.systemBars.exclude(WindowInsets.navigationBars)`
+     - `WindowInsets.systemBars.add(WindowInsets.captionBar)`
+3. **Outside a `Scaffold`:** Use `Modifier.safeDrawingPadding()` or `Modifier.windowInsetsPadding(WindowInsets.safeDrawing)`.
+4. **Deeply nested components with excess padding:** Use `WindowInsetsRulers` (e.g., `Modifier.fitInside(WindowInsetsRulers.SafeDrawing.current)`).
+5. **Custom bars / scrims matching system bar size:** Use inset size modifiers (e.g., `Modifier.windowInsetsTopHeight(WindowInsets.systemBars)`).
 
 ## Adaptive Scaffolds
 
-- `NavigationSuiteScaffold` manages safe areas for its own components, like the `NavigationRail` or `NavigationBar`. However, the adaptive scaffolds (e.g. `NavigationSuiteScaffold`, `ListDetailPaneScaffold`) don't propagate PaddingValues to their inner contents. You **MUST** apply insets to **individual** screens or components (e.g., list `contentPadding` or FAB padding) as described in *Step 3* . **DO NOT** apply `safeDrawingPadding` or similar modifiers to the `NavigationSuiteScaffold` parent. This clips and prevents an edge-to-edge screen.
+- `NavigationSuiteScaffold` handles insets for its own `NavigationBar`/`NavigationRail`, but adaptive scaffolds (`NavigationSuiteScaffold`, `ListDetailPaneScaffold`) do **NOT** propagate `PaddingValues` to inner content.
+- Apply insets to **individual** screens/components (list `contentPadding`, FAB padding). **Do NOT** put `safeDrawingPadding` on the `NavigationSuiteScaffold` parent (it clips edge-to-edge drawing).
 
-## IME
+## IME Handling
 
-- For each Activity with a soft keyboard, check that `android:windowSoftInputMode="adjustResize"` is set in the AndroidManifest.xml. DO NOT use `SOFT_INPUT_ADJUST_RESIZE` because it is deprecated. Then, maintain focus on the input field. Choose one:
-  - 1. **PREFERRED:** Add `Modifier.fitInside(WindowInsetsRulers.Ime.current)` to the content container. This is preferred over `imePadding()` because it reduces jank and extra padding caused by forgetting to consume insets upstream in the hierarchy.
-  - 2. Add `imePadding` to the content container. The padding modifier **MUST** be placed before `Modifier.verticalScroll()`. Do NOT use `Modifier.imePadding()` if the parent already accounts for the IME with `contentWindowInsets` (e.g. `contentWindowInsets =
-    WindowInsets.safeDrawing`). Doing so will cause double padding.
+Ensure `android:windowSoftInputMode="adjustResize"` is set in `AndroidManifest.xml`, then choose ONE:
 
-### IMEs with Scaffolds code patterns
+1. **PREFERRED:** `Modifier.fitInside(WindowInsetsRulers.Ime.current)` on the content container (avoids jank and double-padding when upstream insets are not consumed).
+2. `Modifier.imePadding()` placed **before** `Modifier.verticalScroll()`. **Do NOT** add `imePadding()` if a parent already provides IME insets via `contentWindowInsets = WindowInsets.safeDrawing` or unconsumed `asPaddingValues()` padding.
 
-#### RIGHT
+## Navigation Bar Contrast & System Bar Icons
 
-RIGHT because `contentWindowInsets` contains IME insets, which are passed to the
-content lambda as `innerPadding`.
-
-
-```kotlin
-// RIGHT
-Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
-    Column(
-        modifier = Modifier
-            .padding(innerPadding)
-            .consumeWindowInsets(innerPadding)
-            .verticalScroll(rememberScrollState())
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-*** ** * ** ***
-
-RIGHT because `fitInside` fits the content to the IME insets regardless of
-`contentWindowInsets`.
-
-
-```kotlin
-// RIGHT
-Scaffold() { innerPadding ->
-    Column(
-        modifier = Modifier
-            .padding(innerPadding)
-            .consumeWindowInsets(innerPadding)
-            .fitInside(WindowInsetsRulers.Ime.current)
-            .verticalScroll(rememberScrollState())
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-*** ** * ** ***
-
-RIGHT because the default `contentWindowInsets` does not contain IME insets, and
-`imePadding()` applies IME insets:
-
-
-```kotlin
-// RIGHT
-Scaffold() { innerPadding ->
-    Column(
-        modifier = Modifier
-            .padding(innerPadding)
-            .consumeWindowInsets(innerPadding)
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-#### WRONG
-
-WRONG because there will be excess padding when the IME opens. IME insets are
-applied twice, once with innerPadding, which contains IME insets from the passed
-`contentWindowInsets` values, and once with `imePadding`:
-
-
-```kotlin
-// WRONG
-Scaffold( contentWindowInsets = WindowInsets.safeDrawing ) { innerPadding ->
-    Column(
-        modifier = Modifier
-            .padding(innerPadding)
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-*** ** * ** ***
-
-WRONG because the IME will cover up the content. Scaffold's default
-`contentWindowInsets` does NOT contain IME insets.
-
-
-```kotlin
-// WRONG
-Scaffold() { innerPadding ->
-    Column(
-        modifier = Modifier
-            .padding(innerPadding)
-            .verticalScroll(rememberScrollState())
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-### IMEs without Scaffolds code patterns
-
-#### RIGHT
-
-The following code samples WILL NOT cause excessive padding.
-
-
-```kotlin
-// RIGHT
-Box(
-    // Insets consumed
-    modifier = Modifier.safeDrawingPadding() // or imePadding(), safeContentPadding(), safeGesturesPadding()
-) {
-    Column(
-        modifier = Modifier.imePadding()
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-*** ** * ** ***
-
-
-```kotlin
-// RIGHT
-Box(
-    // Insets consumed
-    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing) // or WindowInsets.ime, WindowInsets.safeContent, WindowInsets.safeGestures
-) {
-    Column(
-        modifier = Modifier.imePadding()
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-*** ** * ** ***
-
-
-```kotlin
-// RIGHT
-Box(
-    // Insets not consumed, but irrelevant due to fitInside
-    modifier = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues()) // or WindowInsets.ime.asPaddingValues(), WindowInsets.safeContent.asPaddingValues(), WindowInsets.safeGestures.asPaddingValues()
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .fitInside(WindowInsetsRulers.Ime.current)
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-#### WRONG
-
-The following code sample WILL cause excessive padding because IME insets are
-applied twice:
-
-
-```kotlin
-// WRONG
-Box(
-    // Insets not consumed
-    modifier = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues()) // or WindowInsets.ime.asPaddingValues(), WindowInsets.safeContent.asPaddingValues(), WindowInsets.safeGestures.asPaddingValues()
-) {
-    Column(
-        modifier = Modifier.imePadding()
-    ) { /* Content */ }
-}
-```
-
-<br />
-
-## Navigation Bar Contrast \& System Bar Icons
-
-- If the Activity uses `enableEdgeToEdge` from `WindowCompat`, you **MUST** set
-  `isAppearanceLightNavigationBars` and `isAppearanceLightStatusBars` to the
-  inverse of the device theme for apps that support light and dark theme so the
-  system bar icons are legible. It's recommended to do this in your theme file.
-  DO NOT do this if the Activities use `enableEdgeToEdge` from `ComponentActivity`
-  because it handles the icon colors automatically.
-
-
-  ```kotlin
-  // Only use if calling `enableEdgeToEdge` from `WindowCompat`.
-  // Apply to your theme file.
-  @Composable
-  fun MyTheme(
-      darkTheme: Boolean = isSystemInDarkTheme(),
-      content: @Composable () -> Unit
-  ) {
-      val view = LocalView.current
-      if (!view.isInEditMode) {
-          SideEffect {
-              val window = (view.context as? Activity)?.window ?: return@SideEffect
-              val controller = WindowCompat.getInsetsController(window, view)
-
-              // Dark icons for Light Mode (!darkTheme), Light icons for Dark Mode
-              controller.isAppearanceLightStatusBars = !darkTheme
-              controller.isAppearanceLightNavigationBars = !darkTheme
-          }
-      }
-
-      MaterialTheme(content = content)
-  }
-  ```
-
-  <br />
-
-- If any screen uses a `Scaffold` or a `NavigationSuiteScaffold` with a bottom
-  bar (e.g., `BottomAppBar`, `NavigationBar`), set
-  `window.isNavigationBarContrastEnforced = false` in the corresponding Activity
-  for SDK 29+. This prevents the system from adding a translucent background to
-  the navigation bar, verifying your bottom bar colors extend to the bottom of the
-  screen.
+- **`WindowCompat.enableEdgeToEdge`:** In your theme (via `SideEffect`), set `isAppearanceLightStatusBars = !darkTheme` and `isAppearanceLightNavigationBars = !darkTheme`. **Do NOT** do this when using `ComponentActivity.enableEdgeToEdge()` (it manages icon colors automatically).
+- **Bottom bars on SDK 29+:** If a screen uses `Scaffold` or `NavigationSuiteScaffold` with a bottom bar (`BottomAppBar`, `NavigationBar`), set `window.isNavigationBarContrastEnforced = false` in that `Activity` so the bottom bar color extends to the screen edge without a translucent system scrim.
 
 ## Lists
 
-- Apply inset padding (like `Scaffold`'s `innerPadding`) to the `contentPadding` parameter of scrollable components (e.g. `LazyColumn`, `LazyRow`). DO NOT apply it as a `Modifier.padding()` to the list's parent container, as this clips the content and prevents it from scrolling behind the system bars.
-- Create a translucent composable covering the system bar so that the icons are still legible.
-
-
-```kotlin
-class SystemBarProtectionSnippets : ComponentActivity() {
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        // enableEdgeToEdge sets window.isNavigationBarContrastEnforced = true
-        // which is used to add a translucent scrim to three-button navigation
-        enableEdgeToEdge()
-
-        setContent {
-            MyTheme {
-                // Main content
-                MyContent()
-
-                // After drawing main content, draw status bar protection
-                StatusBarProtection()
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusBarProtection(
-    color: Color = MaterialTheme.colorScheme.surfaceContainer,
-) {
-    Spacer(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(
-                with(LocalDensity.current) {
-                    (WindowInsets.statusBars.getTop(this) * 1.2f).toDp()
-                }
-            )
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        color.copy(alpha = 1f),
-                        color.copy(alpha = 0.8f),
-                        Color.Transparent
-                    )
-                )
-            )
-    )
-}
-```
-
-<br />
+- Pass inset padding (e.g., `Scaffold`'s `innerPadding`) to `contentPadding` on scrollable containers (`LazyColumn`, `LazyRow`), **NOT** as `Modifier.padding()` on the parent (which clips scrolling behind system bars).
+- Add a translucent protection scrim behind system bar icons so icons stay legible over scrolled content.
 
 ## Dialogs
 
-If both the following conditions are true, then the Dialog is full screen and
-must be made edge-to-edge:
-1. The `DialogProperties` contains `usePlatformDefaultWidth = false`.
-2. The Dialog calls `Modifier.fillMaxSize()`.
+If a `Dialog` has **both** `DialogProperties(usePlatformDefaultWidth = false)` and `Modifier.fillMaxSize()`, it is full-screen and **MUST** set `decorFitsSystemWindows = false` in `DialogProperties`.
 
-To make a full screen Dialog edge-to-edge, set `decorFitsSystemWindows = false`
-in the `DialogProperties`.
+## Verification Checklist
 
+- [ ] Every `Activity` calls `enableEdgeToEdge()` before `setContent`.
+- [ ] `android:windowSoftInputMode="adjustResize"` is set in `AndroidManifest.xml`.
+- [ ] Every `TextField`, `OutlinedTextField`, or `BasicTextField` has a parent with `imePadding()`, `fitInside`, `safeDrawingPadding()`, `safeContentPadding()`, `safeGesturesPadding()`, or `contentWindowInsets` (`WindowInsets.safeDrawing` / `WindowInsets.ime`).
+- [ ] First and last list items clear system bars via `contentPadding`.
+- [ ] FABs sit above navigation bars (inside `Scaffold` or with `safeDrawingPadding()`).
+- [ ] Project builds cleanly (`./gradlew build`).
 
-```kotlin
-Dialog(
-    onDismissRequest = { /* Handle dismiss */ },
-    properties = DialogProperties(
-        // 1. Allows the dialog to span the full width of the screen
-        usePlatformDefaultWidth = false,
-        // 2. Allows the dialog to draw behind status and navigation bars
-        decorFitsSystemWindows = false
-    )
-) { /* Content */ }
-```
+## References
 
-<br />
-
-## Checklist
-
-- \[ \] Does every `Activity` call `enableEdgeToEdge()`?
-- \[ \] Is `adjustResize` set in the `AndroidManifest.xml`?
-- \[ \] Does every `TextField`, `OutlinedTextField`, or `BasicTextField` have a parent with `imePadding()`, `fitInside`, `Modifier.safeDrawingPadding()`, `Modifier.safeContentPadding()`, `Modifier.safeGesturesPadding()`, or `contentWindowInsets` set to `WindowInsets.safeDrawing` or `WindowInsets.ime`?
-- \[\] Does the first and last list item draw away from the system bars by passing insets to `contentPadding`?
-- \[\] Do FABs draw above the navigation bars by either being inside a Scaffold or by applying `Modifier.safeDrawingPadding()`?
-- \[\] Does the project build? Run `./gradlew build` to be sure.
+- **For right/wrong code snippets (`Scaffold`, IMEs, `WindowCompat` theme `SideEffect`, `StatusBarProtection`, full-screen `Dialog`):** read [references/insets-and-ime-recipes.md](references/insets-and-ime-recipes.md).

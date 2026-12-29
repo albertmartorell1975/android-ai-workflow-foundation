@@ -3,7 +3,7 @@ name: hook-creator
 description: Create, configure, and troubleshoot lifecycle hooks across Claude Code, Gemini (Antigravity), and Cursor. Use this skill whenever you need to automate tasks, intercept or block tool execution, validate commands before running, enforce coding policies, log activity, or set up custom triggers at specific agent lifecycle points.
 metadata:
   author: Albert Martorell Garcia
-  version: 1.0.0
+  version: 1.1.0
   keywords:
   - hooks
   - lifecycle
@@ -74,4 +74,6 @@ echo '{"tool_name":"Bash","tool_input":{"command":"git push -f origin main"}}' |
 ## Operational Rules
 * **No Stray Files in Foundation**: Active hook scripts must never be saved in `.agents/skills/`.
 * **Safe Merge**: When configuring `.claude/settings.json`, never overwrite existing `permissions.deny` or other settings.
-* **Non-Blocking Fallback**: Scripts must gracefully exit with code 0 or allow if `stdin` is empty or cannot be parsed.
+* **Fail-Closed for Security Hooks, Fail-Open Only for Advisory Hooks**:
+  - **Blocking / security hooks (`PreToolUse`, `beforeShellExecution`, `preToolUse`)** MUST **fail closed** on malformed non-empty JSON stdin: write a clear error to `stderr`, emit the provider-native `deny` JSON on `stdout`, exit `2` on Claude Code / Cursor (`0` on Antigravity/Gemini), and set `"failClosed": true` on Cursor entries. Allow only on genuinely empty stdin or cleanly parsed safe payloads.
+  - **Advisory / async hooks (`PostToolUse`, `afterShellExecution`, `Stop`, loggers, notifications)** MAY fail open (`exit 0`) so a non-critical logging or notification glitch never blocks development.

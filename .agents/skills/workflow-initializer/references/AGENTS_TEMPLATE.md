@@ -24,6 +24,7 @@
 * **NEVER** import `android.*` in `:domain`/`:usecases` or hardcode secrets/API keys.
 * **Minimize accepted complexity**: Delete, simplify, or reuse existing code before adding helpers, wrappers, layers, or speculative code.
 * **Review convergence**: Fix material findings with the smallest correct change; never expand scope or reopen resolved findings without new evidence.
+* **Human-first prose & concept-first docs**: Write comments/KDoc in short plain English (non-obvious *why* only; no AI filler). In `README.md`, `docs/*`, and `ARCHITECTURE.md`, explain concepts and link to canonical sources instead of repeating exhaustive path/glob/flag lists.
 * **Compact handoffs & honest evidence**: Keep `PROGRESS.md` as a concise live board (< 80 lines: state, active handoff, last 5 milestones) and tie verification claims (`Executed`/`Inspected`/`Inferred`/`Pending`) to the reviewed commit SHA.
 * **ALWAYS** execute feature work in an isolated `git worktree` (`WIP=1`), preserve the `AGENTS.md` budget (< 120 lines / 6 KB), and codify recurring lessons in `CONSTRAINTS.md`.
 

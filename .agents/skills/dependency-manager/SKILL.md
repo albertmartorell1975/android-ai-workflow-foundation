@@ -1,6 +1,6 @@
 ---
 name: dependency-manager
-description: Strict protocol for dependency management in the libs.versions.toml file.
+description: Manage Android Gradle dependencies and version catalogs strictly. Use when adding, updating, or auditing dependencies, plugins, BOMs, KSP versions, or secrets-gradle-plugin entries in libs.versions.toml or build.gradle.kts; enforces atomic updates, Gradle sync, and fail-and-revert rules.
 metadata:
   author: Albert Martorell Garcia
   version: 1.2.0

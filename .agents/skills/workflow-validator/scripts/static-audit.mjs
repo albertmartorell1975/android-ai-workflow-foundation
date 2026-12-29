@@ -16,7 +16,7 @@
  *
  * Usage:
  *   node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<id>
- *   node .agents/skills/workflow-validator/scripts/static-audit.mjs --base develop --cwd .worktrees/impl-<id> --json
+ *   node .agents/skills/workflow-validator/scripts/static-audit.mjs --base develop --cwd .worktrees/impl-<id> --spec docs/features/<id>/spec.md --json
  */
 
 import { execFileSync } from "node:child_process";
@@ -24,8 +24,247 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { auditIndirectSecretLeaks } from "./secret-leak-audit.mjs";
+
 const DEFAULT_MAX_TESTS_PER_CLASS = 3;
 const DEFAULT_MAX_ADDED_TESTS = 6;
+const CORE_PRELOAD_SKILLS = new Set([
+  "compiler",
+  "kotlin-style",
+  "workflow-planner",
+  "workflow-implementer",
+  "workflow-validator"
+]);
+
+const DIFF_SKILL_RULES = [
+  {
+    skill: "room-schema-governance",
+    pathRe: /(?:^|\/)schemas\/[^/]+\.json$/i,
+    codeRe: /@(?:Entity|Dao|Database|TypeConverter)\b|\bRoomDatabase\b|\bMigration\s*\(\s*\d+\s*,\s*\d+\s*\)/
+  },
+  {
+    skill: "hilt",
+    codeRe: /@(?:HiltViewModel|AndroidEntryPoint|InstallIn|Provides|Binds|HiltAndroidApp)\b|\bSingletonComponent\b/
+  },
+  {
+    skill: "viewmodel-architecture-governance",
+    codeRe: /:\s*(?:Android)?ViewModel\s*\(|\bAndroidViewModel\b|\bviewModelScope\b/
+  },
+  {
+    skill: "repository-pattern-governance",
+    pathRe: /(?:repository|datasource)[^/]*\.kt$/i,
+    codeRe: /\binterface\s+\w*Repository\b/
+  },
+  {
+    skill: "dependency-manager",
+    pathRe: /(?:^|\/)gradle\/libs\.versions\.toml$/i
+  },
+  {
+    skill: "compose-side-effects",
+    codeRe: /\b(?:LaunchedEffect|DisposableEffect|SideEffect|rememberCoroutineScope|rememberUpdatedState|snapshotFlow)\b/
+  },
+  {
+    skill: "compose-state-authoring",
+    codeRe: /\bmutableState(?:Of|ListOf|MapOf)\s*(?:<[^>\r\n]+>)?\s*\(|\bderivedStateOf\s*\(|@ReadOnlyComposable\b/
+  },
+  {
+    skill: "compose-state-hoisting",
+    requireComposable: true,
+    codeRe: /\b(?:remember|rememberSaveable|collectAsStateWithLifecycle|hiltViewModel)\s*[\({<]/
+  },
+  {
+    skill: "compose-modifier-and-layout-style",
+    requireComposable: true,
+    codeRe: /\bmodifier\s*:\s*Modifier\b|\bModifier\.|\b(?:Box|Column|Row)\s*[({]/
+  },
+  {
+    skill: "compose-navigation-architecture",
+    codeRe: /\b(?:NavHost|rememberNavController)\s*\(|\b(?:NavController|NavHostController)\b|\b(?:composable|navigation)\s*</
+  },
+  {
+    skill: "edge-to-edge",
+    codeRe: /\b(?:enableEdgeToEdge|WindowInsets|WindowInsetsRulers|statusBarsPadding|navigationBarsPadding|imePadding|safeDrawingPadding|systemBarsPadding)\b|\bfitInside\s*\(/
+  },
+  {
+    skill: "adaptive",
+    codeRe: /\b(?:WindowSizeClass|currentWindowAdaptiveInfo|NavigationSuiteScaffold|ListDetailPaneScaffold|SupportingPaneScaffold|ListDetailSceneStrategy|SupportingPaneSceneStrategy|GridCells\.Adaptive|StaggeredGridCells\.Adaptive|MediaQuery)\b/
+  },
+  {
+    skill: "kotlin-coroutines-structured-concurrency",
+    codeRe: /\b(?:CoroutineScope|withContext)\s*\(|\b(?:SupervisorJob|runBlocking|GlobalScope)\b|\bDispatchers\./
+  },
+  {
+    skill: "kotlin-flow-state-event-modeling",
+    codeRe: /\b(?:StateFlow|MutableStateFlow|SharedFlow|MutableSharedFlow|SharingStarted|receiveAsFlow)\b|\b(?:Channel|stateIn)\s*[\(<]/
+  },
+  {
+    skill: "android-intent-security",
+    pathRe: /(?:^|\/)AndroidManifest\.xml$/i,
+    codeRe: /\b(?:getIntent|startActivity)\s*\(|\b(?:getParcelableExtra|PendingIntent)\b|\bIntent\s*\(|android:exported\b/
+  },
+  {
+    skill: "testing-setup",
+    pathRe: /(?:^|\/)src\/(?:test|androidtest)\/|test\.kt$/i
+  },
+  {
+    skill: "design-system-governance",
+    pathRe: /(?:^|\/)(?:Theme|Color|Type)\.kt$/i,
+    codeRe: /\bMaterialTheme\.|\bsemantics\s*\{|\bcontentDescription\b/
+  },
+  {
+    skill: "module-architecture-governance",
+    pathRe: /(?:^|\/)(?:settings|build)\.gradle\.kts$/i,
+    codeRe: /\binclude\s*\(|\bproject\s*\(\s*["']:/,
+    requireBoth: true
+  }
+];
+
+export function parseRequiredSkillsFromSpec(specContent) {
+  if (!specContent || typeof specContent !== "string") {
+    return [];
+  }
+  const lines = specContent.split(/\r?\n/);
+  let inSection = false;
+  const found = new Set();
+
+  for (const rawLine of lines) {
+    if (!inSection) {
+      if (/^##\s+(?:\d+\.\s*)?Required\s+Skills\b/i.test(rawLine.trim())) {
+        inSection = true;
+      }
+      continue;
+    }
+    if (/^##\s+/.test(rawLine.trim())) {
+      break;
+    }
+
+    const bulletMatch = rawLine.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/);
+    if (!bulletMatch) continue;
+    let body = bulletMatch[1].trim();
+    if (!body) continue;
+
+    let candidate = "";
+    const linkMatch = body.match(/^(?:\*\*|__)?\[([a-z][a-z0-9-]*)\]\([^)]*\)/i);
+    const leadPathMatch = body.match(
+      /^(?:\*\*|__)?`?(?:\.agents\/)?skills\/([a-z][a-z0-9-]*)(?:\/SKILL\.md)?`?(?:\*\*|__)?(?:\s|$|[:(—–,\-])/i
+    );
+    const backtickMatch = body.match(/^(?:\*\*|__)?`([^`]+)`/);
+
+    if (linkMatch) {
+      candidate = linkMatch[1].trim();
+    } else if (leadPathMatch) {
+      candidate = leadPathMatch[1].trim();
+    } else if (backtickMatch) {
+      const bt = backtickMatch[1].trim();
+      const btPath = bt.match(/(?:\.agents\/)?skills\/([a-z][a-z0-9-]*)(?:\/SKILL\.md)?/i);
+      candidate = btPath ? btPath[1] : bt;
+    } else {
+      const strippedLead = body.replace(/^(?:\*\*|__)/, "");
+      const leadMatch = strippedLead.match(/^([a-z][a-z0-9-]*)(?:\*\*|__)?(?:\s|$|[:(—–,])/i);
+      if (leadMatch) {
+        candidate = leadMatch[1];
+      }
+    }
+
+    const normalized = candidate.toLowerCase().trim();
+    if (
+      !normalized ||
+      normalized === "none" ||
+      normalized === "n/a" ||
+      normalized === "na" ||
+      !/^[a-z][a-z0-9-]+$/.test(normalized)
+    ) {
+      continue;
+    }
+    found.add(normalized);
+  }
+
+  return Array.from(found).sort();
+}
+
+function stripCommentsForSkillDetection(file, addedLines) {
+  const isXml = /\.xml$/i.test(file);
+  const rawJoined = addedLines.map((item) => String(item?.text ?? "")).join("\n");
+  if (!rawJoined) return "";
+
+  if (isXml) {
+    return rawJoined.replace(/<!--[\s\S]*?-->/g, "");
+  }
+
+  return rawJoined
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (
+        trimmed.startsWith("//") ||
+        trimmed.startsWith("/**") ||
+        trimmed.startsWith("/*") ||
+        trimmed === "*" ||
+        trimmed === "*/" ||
+        /^\*\s/.test(trimmed) ||
+        /^\*\//.test(trimmed)
+      ) {
+        return "";
+      }
+      return line.replace(/(?<!:)\/\/.*$/, "");
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function detectTriggeredSkillsFromDiff(entries, readFile = () => null) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return [];
+  }
+  const triggered = new Set();
+
+  for (const entry of entries) {
+    if (!entry || !entry.file || entry.status === "D") continue;
+    const file = normalizePath(entry.file);
+    const isCodeFile = /\.(?:kt|java|xml|kts)$/i.test(file);
+    const addedLines = Array.isArray(entry.addedLines) ? entry.addedLines : [];
+    const joinedCode = isCodeFile ? stripCommentsForSkillDetection(file, addedLines) : "";
+
+    let hasComposable = null;
+    const fileHasComposable = () => {
+      if (hasComposable !== null) return hasComposable;
+      if (/@Composable\b/.test(joinedCode)) {
+        hasComposable = true;
+        return true;
+      }
+      const full = readFile(file);
+      hasComposable = typeof full === "string" && /@Composable\b/.test(full);
+      return hasComposable;
+    };
+
+    for (const rule of DIFF_SKILL_RULES) {
+      if (triggered.has(rule.skill)) continue;
+
+      const pathHit = rule.pathRe ? rule.pathRe.test(file) : false;
+      if (rule.requireBoth) {
+        if (pathHit && rule.codeRe && joinedCode && rule.codeRe.test(joinedCode)) {
+          triggered.add(rule.skill);
+        }
+        continue;
+      }
+
+      if (pathHit) {
+        triggered.add(rule.skill);
+        continue;
+      }
+
+      if (rule.codeRe && joinedCode && rule.codeRe.test(joinedCode)) {
+        if (rule.requireComposable && !fileHasComposable()) {
+          continue;
+        }
+        triggered.add(rule.skill);
+      }
+    }
+  }
+
+  return Array.from(triggered).sort();
+}
 
 export function normalizePath(p) {
   return String(p || "")
@@ -487,6 +726,7 @@ export function auditDiff({
   readFile = () => null,
   lintIssues = [],
   repoDir = "",
+  requiredSkills = null,
   maxTestsPerClass = DEFAULT_MAX_TESTS_PER_CLASS,
   maxAddedTests = DEFAULT_MAX_ADDED_TESTS
 }) {
@@ -510,7 +750,17 @@ export function auditDiff({
     const isJava = lower.endsWith(".java");
     const isCode = isKotlin || isJava;
     const isMainSource = /(?:^|\/)src\/main\//.test(lower);
-    const isTestSource = /(?:^|\/)src\/test\//.test(lower) || lower.endsWith("test.kt");
+    const isTestSource =
+      /(?:^|\/)src\/test\//.test(lower) || (!isMainSource && lower.endsWith("test.kt"));
+    const isAnyTestSource =
+      isTestSource ||
+      /(?:^|\/)src\/(?:test|androidtest|functionaltest|integrationtest)[a-z0-9_]*\//.test(lower) ||
+      (!isMainSource && /test\.(?:kt|java)$/.test(lower));
+    const isGroovyGradle = lower.endsWith(".gradle");
+    const isGradleBuildScript =
+      isGroovyGradle ||
+      lower.endsWith(".gradle.kts") ||
+      (/(?:^|\/)(?:buildsrc|build-logic|gradle\/plugins)\/.*\.(?:kt|java)$/.test(lower) && !isAnyTestSource);
     const isDomainOrUseCases =
       /(?:^|\/)(?:domain|usecases)\/src\/main\//.test(lower);
     const isDataMain = /(?:^|\/)data\/src\/main\//.test(lower);
@@ -542,7 +792,7 @@ export function auditDiff({
       });
     }
 
-    const fullContent = isCode ? readFile(file) : null;
+    const fullContent = isCode || isGradleBuildScript ? readFile(file) : null;
     const fullLines = typeof fullContent === "string" ? fullContent.split(/\r?\n/) : [];
     const fileHasSuspend = typeof fullContent === "string" && /\bsuspend\s+fun\b/.test(fullContent);
     const fileHasSingleton = typeof fullContent === "string" && /@Singleton\b/.test(fullContent);
@@ -574,6 +824,20 @@ export function auditDiff({
     }
 
     let addedTestsInFile = 0;
+
+    // Indirect child-process secret leakage & build-time network guards (logical multi-line statements + scoped taint tracking)
+    if (isGradleBuildScript || isAnyTestSource) {
+      auditIndirectSecretLeaks({
+        file,
+        isGradleBuildScript,
+        isGroovyGradle,
+        isAnyTestSource,
+        fullLines,
+        addedLines: entry.addedLines,
+        blockers,
+        warnings
+      });
+    }
 
     for (const { line, text } of entry.addedLines) {
       const trimmed = text.trim();
@@ -933,6 +1197,18 @@ export function auditDiff({
   }
 
   const pitestTargets = computePitestTargets(entries, readFile, repoDir);
+  const triggeredSkills = detectTriggeredSkillsFromDiff(entries, readFile);
+  if (roomMigrationChanged && !triggeredSkills.includes("room-schema-governance")) {
+    triggeredSkills.push("room-schema-governance");
+    triggeredSkills.sort();
+  }
+  const declaredSet = Array.isArray(requiredSkills)
+    ? new Set(requiredSkills.map((s) => String(s).toLowerCase().trim()))
+    : null;
+  const undeclaredSkills = declaredSet
+    ? triggeredSkills.filter((skill) => !declaredSet.has(skill) && !CORE_PRELOAD_SKILLS.has(skill))
+    : [];
+
   const manifest = {
     pitestRequired: pitestTargets.length > 0,
     pitestTargets,
@@ -944,6 +1220,8 @@ export function auditDiff({
     blockers,
     warnings,
     preExistingInfo,
+    triggeredSkills,
+    undeclaredSkills,
     manifest,
     stats: {
       filesAudited: entries.length,
@@ -983,6 +1261,7 @@ function parseCliArgs(argv) {
   const args = {
     base: "",
     cwd: process.cwd(),
+    spec: "",
     lintXml: [],
     json: false,
     maxTestsPerClass: DEFAULT_MAX_TESTS_PER_CLASS,
@@ -999,6 +1278,10 @@ function parseCliArgs(argv) {
       args.cwd = path.resolve(argv[++i]);
     } else if (tok.startsWith("--cwd=")) {
       args.cwd = path.resolve(tok.slice("--cwd=".length));
+    } else if (tok === "--spec" && argv[i + 1]) {
+      args.spec = argv[++i];
+    } else if (tok.startsWith("--spec=")) {
+      args.spec = tok.slice("--spec=".length);
     } else if (tok === "--lint-xml" && argv[i + 1]) {
       args.lintXml.push(path.resolve(argv[++i]));
     } else if (tok.startsWith("--lint-xml=")) {
@@ -1036,11 +1319,23 @@ function formatTextReport(result, sha, baseRef) {
     out.push(`SNAPSHOT_VISUAL_AUDIT_REQUIRED=${result.manifest.snapshotVisualAuditRequired.length}`);
     out.push(`ROOM_MIGRATION_CHANGED=${result.manifest.roomMigrationChanged}`);
   }
+  if (Array.isArray(result.triggeredSkills) && result.triggeredSkills.length > 0) {
+    out.push(`TRIGGERED_DIFF_SKILLS=${result.triggeredSkills.join(",")}`);
+  }
+  if (Array.isArray(result.undeclaredSkills) && result.undeclaredSkills.length > 0) {
+    out.push(`UNDECLARED_DIFF_SKILLS=${result.undeclaredSkills.join(",")}`);
+  }
 
   if (result.manifest && result.manifest.snapshotVisualAuditRequired.length > 0) {
     out.push("\n[SNAPSHOT VISUAL AUDIT REQUIRED]");
     for (const png of result.manifest.snapshotVisualAuditRequired) {
       out.push(`- ${png}`);
+    }
+  }
+  if (Array.isArray(result.undeclaredSkills) && result.undeclaredSkills.length > 0) {
+    out.push("\n[UNDECLARED DIFF SKILLS (WARN — NON-BLOCKING)]");
+    for (const skill of result.undeclaredSkills) {
+      out.push(`- ${skill} (load .agents/skills/${skill}/SKILL.md and audit affected files)`);
     }
   }
 
@@ -1119,6 +1414,24 @@ function runCli() {
     }
   }
 
+  let requiredSkills = null;
+  if (args.spec) {
+    let specPath = path.isAbsolute(args.spec) ? args.spec : path.resolve(cwd, args.spec);
+    if (!path.isAbsolute(args.spec) && !fs.existsSync(specPath)) {
+      const fallbackPath = path.resolve(process.cwd(), args.spec);
+      if (fs.existsSync(fallbackPath)) {
+        specPath = fallbackPath;
+      }
+    }
+    if (fs.existsSync(specPath)) {
+      try {
+        requiredSkills = parseRequiredSkillsFromSpec(fs.readFileSync(specPath, "utf8"));
+      } catch {
+        requiredSkills = null;
+      }
+    }
+  }
+
   const result = auditDiff({
     entries,
     readFile: (relPath) => {
@@ -1132,6 +1445,7 @@ function runCli() {
     },
     lintIssues,
     repoDir: cwd,
+    requiredSkills,
     maxTestsPerClass: args.maxTestsPerClass,
     maxAddedTests: args.maxAddedTests
   });

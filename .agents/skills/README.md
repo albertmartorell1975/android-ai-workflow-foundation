@@ -35,8 +35,8 @@ The operational backbone responsible for project discovery, harness state, `git 
 ### 1.2 Shared Engineering Guardrails
 Technical standards shared by the active Foundation environment across all subagents.
 
-* **agent-safety-hooks**: Automated, fail-closed safety and context-size guards installed automatically during project setup (`block-rm-rf.js` blocking destructive commands and shell secret-read/exfiltration while preserving safe hydration; `protect-harness-files.js` blocking subagent worktree mutations to protected governance/hook/CI files; `check-agents-size.js` enforcing the 120-line / 6 KB `AGENTS.md` budget; and `check-progress-size.js` enforcing the 80-line / 4 KB `PROGRESS.md` compact live-board budget) tailored to your active AI provider (Gemini, Cursor, or Claude Code).
-* **ai-context-exclusion**: Provider-agnostic AI context exclusion governance across Gemini (`.aiexclude`), Cursor (`.cursorignore`), and Claude Code (`.claude/settings.json`), recursively excluding secrets (`local.properties`, `.env`/`.env.*`, `keystore.properties`, keystores, `service-account*.json`) and build/IDE artifacts without blinding `.worktrees/` or `.env.example`.
+* **agent-safety-hooks**: Automated, fail-closed safety and context-size guards installed automatically during project setup (`block-rm-rf.js` blocking destructive commands, Windows `Remove-Item -Recurse -Force`, CLI token extraction, dangerous `git config` overrides, destructive pushes, `$HOME` credentials & shell profiles with zero copy exemption, and project secret-read/exfiltration while preserving safe hydration; `protect-harness-files.js` unconditionally blocking `$HOME` credential/profile file edits and blocking subagent worktree mutations to protected governance/hook/CI files, Android CLI violations, outbound network/transfer tools, cloud/secret/installer CLIs, `gh`/`git push`, and bare `env` dumps; `check-agents-size.js` enforcing the 120-line / 6 KB `AGENTS.md` budget; and `check-progress-size.js` enforcing the 80-line / 4 KB `PROGRESS.md` compact live-board budget) tailored to your active AI provider (Gemini, Cursor, or Claude Code).
+* **ai-context-exclusion**: Provider-agnostic AI context exclusion governance across Gemini (`.aiexclude`), Cursor (`.cursorignore`), and Claude Code (`.claude/settings.json` with workspace secrets, `$HOME` credential/shell-profile `Read`/`Edit` denies, and redundant `Bash` denies), recursively excluding secrets (`local.properties`, `.env`/`.env.*`, `keystore.properties`, keystores, `service-account*.json`) and build/IDE artifacts without blinding `.worktrees/`, project-root `gradle.properties`, or `.env.example`.
 * **dependency-manager**: Governance for `libs.versions.toml` and dependency compatibility.
 * **design-system-governance**: Design System standards covering Material 3, accessibility, RTL, adaptive UI, and reusability.
 * **kotlin-style**: Kotlin coding conventions, concise English KDoc standards, function ownership, and branch exhaustiveness.
@@ -66,6 +66,8 @@ Active technical knowledge for Android, Kotlin, Compose, and platform-specific e
 * **room-schema-governance**: Room database integrity, non-destructive migrations, and unapplied-PR migration discipline.
 
 The complete active set is defined by the 33 skills physically installed under `.agents/skills/`.
+
+> Active skills follow **progressive disclosure** (KB size budgets, `Use when...` frontmatter triggers, and zero orphan `references/` files) and **3-layer hybrid subagent loading** (minimal core preload in [`SUBAGENT_SKILLS.json`](workflow-initializer/references/SUBAGENT_SKILLS.json), `spec.md` `## Required Skills`, and JIT fallback backed by `static-audit.mjs --spec`), verified by [`tests/skills-hygiene.test.mjs`](../../tests/skills-hygiene.test.mjs).
 
 > External origin does not imply optional status. A skill created by an external expert can still be an active Foundation skill when it is installed under `.agents/skills/`.
 

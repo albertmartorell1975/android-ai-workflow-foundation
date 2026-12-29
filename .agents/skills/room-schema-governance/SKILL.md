@@ -1,6 +1,6 @@
 ---
 name: room-schema-governance
-description: Ensures Room database integrity, non-destructive schema evolution, tracked schema exports, and main-safe persistence rules.
+description: Enforce Android Room database schema integrity and non-destructive evolution. Use when adding, editing, or deleting @Entity, @Database, @AutoMigration, Migration, or exported room schema JSON files, or reviewing DAO suspend/Flow/withTransaction main-safety.
 metadata:
   author: Albert Martorell Garcia
   version: 2.1.0

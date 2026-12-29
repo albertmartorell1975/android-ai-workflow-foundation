@@ -1,6 +1,6 @@
 ---
 name: viewmodel-architecture-governance
-description: Unified architectural rules for ViewModels, focusing on the Passive Initialization Mandate and the Hybrid UI State Pattern.
+description: Enforce Android ViewModel architecture rules. Use when creating or reviewing ViewModels, viewModelScope actions, MutableStateFlow.update, sealed UI state models, DomainError/UiText mapping, concurrency guards (Job/Mutex), or SavedStateHandle process-death restoration.
 ---
 
 # ViewModel Architecture Governance
