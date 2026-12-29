@@ -33,7 +33,7 @@ Check for:
 
 - committed API keys, tokens, private URLs, keystore passwords, OAuth client secrets, or `local.properties` / `.env` contents,
 - secrets embedded in tests, fixtures, screenshots, logs, or docs,
-- **indirect secret leakage in tests or Gradle scripts** (also enforced deterministically by `static-audit.mjs`: `GRADLE_SECRET_LEAK_PRINT`, `GRADLE_BUILD_NETWORK_CALL`, `TEST_SECRET_LEAK_PRINT`, `TEST_SECRET_FILE_READ`): verify `*Test.kt`, `build.gradle.kts`, and `buildSrc` scripts never read `local.properties`, `.env`, `~/.gradle/gradle.properties`, or `System.getenv(...)` to print values to `stdout`/`Log.*` or transmit them over the network (a child-process bypass that pre-execution shell hooks cannot catch),
+- **indirect secret leakage in tests or Gradle scripts** (also enforced deterministically by `static-audit.mjs` / `secret-leak-audit.mjs`: `GRADLE_SECRET_LEAK_PRINT`, `GRADLE_BUILD_NETWORK_CALL`, `GRADLE_SECRET_FILE_READ`, `GRADLE_SENSITIVE_FILE_READ`, `TEST_SECRET_LEAK_PRINT`, `TEST_SECRET_FILE_READ`): verify `*Test.kt`, `build.gradle.kts`, and `buildSrc` scripts never read `local.properties`, `.env`, `~/.gradle/gradle.properties`, or `System.getenv(...)` to print values to `stdout`/`Log.*` or transmit them over the network (a child-process bypass that pre-execution shell hooks cannot catch),
 - unsafe default credentials.
 
 Pass signal:
