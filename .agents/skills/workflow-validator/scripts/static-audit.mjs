@@ -65,7 +65,7 @@ const DIFF_SKILL_RULES = [
   },
   {
     skill: "compose-state-authoring",
-    codeRe: /\b(?:mutableStateOf|mutableStateListOf|mutableStateMapOf|derivedStateOf)\s*\(|@ReadOnlyComposable\b/
+    codeRe: /\bmutableState(?:Of|ListOf|MapOf)\s*(?:<[^>\r\n]+>)?\s*\(|\bderivedStateOf\s*\(|@ReadOnlyComposable\b/
   },
   {
     skill: "compose-state-hoisting",
@@ -1198,6 +1198,10 @@ export function auditDiff({
 
   const pitestTargets = computePitestTargets(entries, readFile, repoDir);
   const triggeredSkills = detectTriggeredSkillsFromDiff(entries, readFile);
+  if (roomMigrationChanged && !triggeredSkills.includes("room-schema-governance")) {
+    triggeredSkills.push("room-schema-governance");
+    triggeredSkills.sort();
+  }
   const declaredSet = Array.isArray(requiredSkills)
     ? new Set(requiredSkills.map((s) => String(s).toLowerCase().trim()))
     : null;

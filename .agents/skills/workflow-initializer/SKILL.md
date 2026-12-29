@@ -89,7 +89,7 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
      * For **Cursor**: `.agents/skills/workflow-initializer/references/subagents/cursor.md`
      * For **Claude Code**: `.agents/skills/workflow-initializer/references/subagents/claude.md`
    - Determine the minimal core preload skills for subagents:
-     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`), take the baseline core list from `SUBAGENT_SKILLS.json` (do **not** dump all domain or catalog skills into static frontmatter — those load on demand via `spec.md` `## Required Skills` or the template's JIT fallback routing table).
+     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`), take the baseline core list from `SUBAGENT_SKILLS.json` (do **not** dump all domain or optional catalog skills into static turn-0 preload — installed optional catalog plugins such as `firebase-*`, `navigation-3`, or `camerax` stay out of turn-0 preload and load on demand via `spec.md` `## 2. Required Skills` or the template's JIT fallback routing table whenever a feature touches their domain).
      * Filter all subagent skill lists to only include skills that are actually physically installed under `.agents/skills/` (preventing dangling references if the developer chose to install a custom subset of skills during `npx skills add`).
    - Substitute the placeholders (`[INJECT_PLANNER_SKILLS]`, `[INJECT_IMPLEMENTER_SKILLS]`, `[INJECT_VALIDATOR_SKILLS]`) in the template with the filtered lists, formatted correctly for the chosen provider:
      * For **Antigravity**, format as: `  - skills/<skill-name>`
@@ -112,7 +112,7 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
 - [ ] Stop execution turn and prompt user: confirm target AI Provider (`Gemini`, `Cursor`, `Claude Code`) and catalog plugins selection — NEVER assume.
 - [ ] Install selected **Optional Catalog Plugins** (if requested by user).
 - [ ] Materialize `AGENTS.md` from `references/AGENTS_TEMPLATE.md` with dynamic replacements.
-- [ ] Add `.worktrees/` to `.gitignore` and materialize provider-specific subagents from `references/subagents/<provider>.md` using `SUBAGENT_SKILLS.json` + installed catalog plugins.
+- [ ] Add `.worktrees/` to `.gitignore` and materialize provider-specific subagents from `references/subagents/<provider>.md` using `SUBAGENT_SKILLS.json` (installed optional catalog plugins stay out of turn-0 preload and load on demand via `spec.md` `## 2. Required Skills` or JIT routing).
 - [ ] Delegate AI context exclusion creation to `ai-context-exclusion` with user-selected AI Provider.
 - [ ] Delegate safety hooks creation to `agent-safety-hooks` with user-selected AI Provider.
 - [ ] Verify Git baseline (`main` / `develop`) per `git-governance`.

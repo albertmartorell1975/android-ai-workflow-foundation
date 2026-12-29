@@ -95,7 +95,7 @@ The file MUST follow this unified Markdown structure:
 * **Necessary Questions:** [Up to 3 targeted questions if unresolved, or "None — all requirements clarified."]
 
 ## 2. Required Skills
-List ONLY the active skills needed for this feature's touched layers/APIs (1-line rationale each; core preload skills `compiler`/`kotlin-style` are already loaded):
+Scan ALL installed skills in `.agents/skills/` (both active Foundation skills and any installed optional catalog plugins such as `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`). List ONLY the skills needed for this feature's touched layers/APIs (1-line rationale each; core preload skills `compiler`/`kotlin-style` are already loaded):
 * `<skill-name>` — [1-line rationale tied to touched layer/API]
 
 ## 3. Goal, Non-Goals & Acceptance Scenarios

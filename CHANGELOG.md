@@ -24,7 +24,7 @@ Introduced **progressive disclosure**, **3-layer hybrid subagent skill loading**
 ### Upgrade Checklist (Consuming Projects)
 1. Run `npx skills update` (or `npx skills add albertmartorell1975/android-ai-workflow-foundation -y`) to pull the slimmed v3.6.0 skills and `static-audit.mjs --spec` support.
 2. Refresh your provider-native subagent files (`.agents/agents/`, `.claude/agents/`, or `.cursor/agents/`) from the updated `workflow-initializer` templates so they use minimal core preload plus the JIT fallback routing table.
-3. Optional: add the concise human-first / concept-first bullet from `AGENTS_TEMPLATE.md` to your project's `AGENTS.md` (keeping it under 120 lines / 6 KB). Existing `spec.md` files without `## Required Skills` continue to work via the fallback routing table and `static-audit.mjs` advisories.
+3. Optional: add the concise human-first / concept-first bullet from `AGENTS_TEMPLATE.md` to your project's `AGENTS.md` (keeping it under 120 lines / 6 KB). Existing `spec.md` files without `## 2. Required Skills` continue to work via the fallback routing table and `static-audit.mjs` advisories; if your project also has installed optional catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`), add applicable plugin names to `## 2. Required Skills` (or load them JIT) when regenerating subagents.
 
 ---
 

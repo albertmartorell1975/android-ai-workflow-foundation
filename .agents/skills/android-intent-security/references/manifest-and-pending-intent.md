@@ -83,10 +83,13 @@ override fun query(
         "_id" to "_id",
         "display_name" to "display_name"
     )
-    // Strict validation (API 30+; always available on minSdk 36)
+    // setStrict(true) + projectionMap + selectionArgs work broadly;
+    // setStrictColumns and setStrictGrammar require API 30+ (Build.VERSION_CODES.R).
     queryBuilder.setStrict(true)
-    queryBuilder.setStrictColumns(true)
-    queryBuilder.setStrictGrammar(true)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        queryBuilder.setStrictColumns(true)
+        queryBuilder.setStrictGrammar(true)
+    }
 
     // MUST parameterize selection criteria; NEVER concatenate selection strings
     val db = dbHelper.readableDatabase
@@ -129,12 +132,23 @@ class SecureBoundService : Service() {
     private fun verifySignature(pm: PackageManager, packageName: String): Boolean {
         try {
             val trustedSha256Raw = Base64.decode(TRUSTED_PARTNER_SHA256, Base64.DEFAULT)
-            // API 28+ handles rotated certificates and avoids manual hashing.
-            return pm.hasSigningCertificate(
-                packageName,
-                trustedSha256Raw,
-                PackageManager.CERT_INPUT_SHA256
-            )
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // API 28+ handles rotated certificates and avoids manual hashing.
+                pm.hasSigningCertificate(
+                    packageName,
+                    trustedSha256Raw,
+                    PackageManager.CERT_INPUT_SHA256
+                )
+            } else {
+                // Fallback for < API 28 (does not handle key rotation); fail closed if unavailable.
+                @Suppress("DEPRECATION")
+                val signatures = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures
+                    ?: return false
+                val digest = MessageDigest.getInstance("SHA-256")
+                signatures.any { sig ->
+                    MessageDigest.isEqual(digest.digest(sig.toByteArray()), trustedSha256Raw)
+                }
+            }
         } catch (e: Exception) {
             Log.e("SECURITY_ERROR", "Verification failed for package: $packageName", e)
         }

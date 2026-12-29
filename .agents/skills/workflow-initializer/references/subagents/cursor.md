@@ -24,6 +24,7 @@ JIT fallback routing (read `.agents/skills/<name>/SKILL.md` only for touched lay
 - ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
 - UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
 - Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
+- Installed optional plugins: also check `.agents/skills/` for installed catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`) matching touched technologies.
 ```
 
 ## 2. `.cursor/agents/workflow-implementer.md`
@@ -51,6 +52,7 @@ Load every skill in `spec.md` `## Required Skills` before coding. When `spec.md`
 - ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
 - UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
 - Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
+- Installed optional plugins: also check `.agents/skills/` for installed catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`) matching touched technologies.
 ```
 
 ## 3. `.cursor/agents/workflow-validator.md`
@@ -82,4 +84,5 @@ Load every skill in `spec.md` `## Required Skills` before auditing (Phase 3B; Ph
 - ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
 - UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
 - Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
+- Installed optional plugins: also check `.agents/skills/` for installed catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`) matching touched technologies.
 ```

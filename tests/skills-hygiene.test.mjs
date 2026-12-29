@@ -84,6 +84,8 @@ function parseFrontmatter(text) {
       (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2)
     ) {
       rawVal = rawVal.slice(1, -1).trim();
+    } else if (rawVal.startsWith('"') || rawVal.startsWith("'")) {
+      errors.push(`unclosed quoted YAML value for '${key}'`);
     } else if (key === "description" && /:\s/.test(rawVal)) {
       errors.push("unquoted ': ' in single-line YAML description");
     }
@@ -111,9 +113,19 @@ function extractRelativeRefs(markdownText, sourceFile) {
   const targets = new Set();
   const baseDir = path.dirname(sourceFile);
 
-  // Markdown links: [label](target)
+  // Markdown links: [label](target "optional title") or [label](<target with spaces>)
   for (const m of markdownText.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-    let target = m[1].trim().split("#")[0].split("?")[0];
+    let rawTarget = m[1].trim();
+    if (!rawTarget) continue;
+    if (rawTarget.startsWith("<")) {
+      const closeAngle = rawTarget.indexOf(">");
+      if (closeAngle !== -1) {
+        rawTarget = rawTarget.slice(1, closeAngle).trim();
+      }
+    } else {
+      rawTarget = rawTarget.replace(/\s+(?:"[^"]*"|'[^']*'|\([^)]*\))\s*$/, "").trim();
+    }
+    const target = rawTarget.split("#")[0].split("?")[0];
     if (!target || /^(?:https?:|mailto:|#)/i.test(target)) continue;
     targets.add(path.resolve(baseDir, target));
   }
@@ -284,5 +296,32 @@ describe("Skills Hygiene, Progressive Disclosure & Preload Ceiling (S4b)", () =>
 
     assert.ok(lines < AGENTS_TEMPLATE_MAX_LINES, `AGENTS_TEMPLATE.md has ${lines} lines (must be < ${AGENTS_TEMPLATE_MAX_LINES})`);
     assert.ok(bytes < AGENTS_TEMPLATE_MAX_BYTES, `AGENTS_TEMPLATE.md has ${bytes} B (must be < ${AGENTS_TEMPLATE_MAX_BYTES})`);
+  });
+
+  test("parseFrontmatter rejects unclosed quotes and extractRelativeRefs strips optional link titles", () => {
+    const unclosedDouble = parseFrontmatter('---\nname: demo\ndescription: "Adaptive layout helper\n---\n');
+    assert.ok(
+      unclosedDouble.errors.some((e) => e.includes("unclosed quoted YAML value")),
+      `Expected unclosed double-quote error, got: ${JSON.stringify(unclosedDouble.errors)}`
+    );
+
+    const unclosedSingle = parseFrontmatter("---\nname: demo\ndescription: 'Adaptive layout helper\n---\n");
+    assert.ok(
+      unclosedSingle.errors.some((e) => e.includes("unclosed quoted YAML value")),
+      `Expected unclosed single-quote error, got: ${JSON.stringify(unclosedSingle.errors)}`
+    );
+
+    const source = path.join(SKILLS_DIR, "adaptive/SKILL.md");
+    const refs = extractRelativeRefs(
+      [
+        '[Examples](references/adaptive-code-examples.md "Kotlin examples")',
+        "[Single](references/single.md 'Single title')",
+        "[Angle](<references/angle path.md>)"
+      ].join("\n"),
+      source
+    );
+    assert.ok(refs.has(path.resolve(path.dirname(source), "references/adaptive-code-examples.md")));
+    assert.ok(refs.has(path.resolve(path.dirname(source), "references/single.md")));
+    assert.ok(refs.has(path.resolve(path.dirname(source), "references/angle path.md")));
   });
 });

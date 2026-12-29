@@ -1913,6 +1913,45 @@ describe("Android CLI Deterministic Worktree Guardrails, Exclusions & Static Aud
       "edge-to-edge"
     ]);
 
+    // Fix #5: Generic type arguments on mutableStateOf/ListOf/MapOf trigger compose-state-authoring
+    const genericStateDiff = [
+      "diff --git a/app/src/main/kotlin/StateHolders.kt b/app/src/main/kotlin/StateHolders.kt",
+      "new file mode 100644",
+      "+++ b/app/src/main/kotlin/StateHolders.kt",
+      "@@ -0,0 +1,3 @@",
+      "+val label = mutableStateOf<String?>(null)",
+      "+val items = mutableStateListOf<String>()",
+      "+val cache = mutableStateMapOf<Key, ViewState>()"
+    ].join("\n");
+    assert.deepEqual(detectTriggeredSkillsFromDiff(parseUnifiedDiff(genericStateDiff)), [
+      "compose-state-authoring"
+    ]);
+
+    // Fix #6: Body-only SQL edit inside existing Migration(1, 2) triggers room-schema-governance via roomMigrationChanged
+    const existingMigrationContent = [
+      "package com.demo.db",
+      "val MIGRATION_1_2 = object : Migration(1, 2) {",
+      "    override fun migrate(db: SupportSQLiteDatabase) {",
+      "        db.execSQL(\"UPDATE users SET active = 1\")",
+      "    }",
+      "}"
+    ].join("\n");
+    const migrationBodyEditDiff = [
+      "diff --git a/app/src/main/kotlin/Migrations.kt b/app/src/main/kotlin/Migrations.kt",
+      "--- a/app/src/main/kotlin/Migrations.kt",
+      "+++ b/app/src/main/kotlin/Migrations.kt",
+      "@@ -4,0 +4,1 @@",
+      "+        db.execSQL(\"UPDATE users SET active = 1\")"
+    ].join("\n");
+    const migrationAudit = auditDiff({
+      entries: parseUnifiedDiff(migrationBodyEditDiff),
+      readFile: () => existingMigrationContent,
+      requiredSkills: []
+    });
+    assert.equal(migrationAudit.manifest.roomMigrationChanged, true);
+    assert.ok(migrationAudit.triggeredSkills.includes("room-schema-governance"));
+    assert.ok(migrationAudit.undeclaredSkills.includes("room-schema-governance"));
+
     // End-to-end CLI `--spec` advisory tests (always exit 0 for skill advisories)
     const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-spec-routing-"));
     const git = (args) =>

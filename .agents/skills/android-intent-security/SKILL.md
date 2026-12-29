@@ -27,7 +27,7 @@ Guidelines to secure Android components (Activities, Services, Broadcast Receive
 
 - **Scope:** Local inter-component and inter-app communication on Android. Does **not** cover network security, web integration, or host-to-server security.
 - **Prerequisites:** Understand `onCreate`, `onNewIntent`, and `singleTop` launch mode; declare `android:exported` and `android:permission` on `<activity>`, `<service>`, `<receiver>`, and `<provider>` in `AndroidManifest.xml`; implement `PackageManager` signature verification.
-- **Dependencies:** Minimum API Level 23 for standard hardware-backed keystore and component validation; `androidx.core:core:1.9.0+` is **mandatory** for `IntentSanitizer`; standard `PackageManager` APIs.
+- **Dependencies:** Resolve `minSdk` from the project's Gradle config (do not hardcode a skill-level `minSdk`); `androidx.core:core:1.9.0+` is **mandatory** for `IntentSanitizer`; standard `PackageManager` APIs.
 
 ## Key Terms
 
@@ -75,9 +75,9 @@ Guidelines to secure Android components (Activities, Services, Broadcast Receive
 5. **`ContentProvider` exposure & queries:**
    - Internal only: set `android:exported="false"`.
    - Exported: protect with `android:readPermission` and `android:writePermission`, and set `android:grantUriPermissions="false"` unless temporary URI access is strictly required.
-   - Use `SQLiteQueryBuilder` with strict `projectionMap`, `setStrict(true)`, `setStrictColumns(true)`, `setStrictGrammar(true)`, and parameterized `selection` / `selectionArgs` (`?`). **NEVER** concatenate SQL selection strings.
+   - Use `SQLiteQueryBuilder` with a strict `projectionMap`, `setStrict(true)`, and parameterized `selection` / `selectionArgs` (`?`). Guard `setStrictColumns(true)` and `setStrictGrammar(true)` behind **API 30+** (`Build.VERSION.SDK_INT >= Build.VERSION_CODES.R`); on `< API 30`, rely on `setStrict(true)`, the strict `projectionMap`, and parameterized `selectionArgs`. **NEVER** concatenate SQL selection strings.
 6. **Bound service caller verification:**
-   - Retrieve `Binder.getCallingUid()` (allow `Process.myUid()`), resolve via `PackageManager.getPackagesForUid()`, and verify the caller's signing certificate SHA-256 fingerprint using `pm.hasSigningCertificate(..., CERT_INPUT_SHA256)` (handles rotated certificates on API 28+).
+   - Retrieve `Binder.getCallingUid()` (allow `Process.myUid()`), resolve via `PackageManager.getPackagesForUid()`, and verify the caller's signing certificate SHA-256 fingerprint using `pm.hasSigningCertificate(..., CERT_INPUT_SHA256)` behind **API 28+** (`Build.VERSION.SDK_INT >= Build.VERSION_CODES.P`, handles rotated certificates). On `< API 28`, verify the SHA-256 digest via `PackageInfo.signatures` (noting key-rotation limitations) or fail closed.
    - Enforce verification on **every binder transaction method call**, **NOT** in `onBind()` (Android caches binder connections and may skip `onBind()` on subsequent binds).
 7. **Error handling:**
    - Log `SecurityException` with `callingPackage` for audit, and `SQLiteException` for provider query failures.

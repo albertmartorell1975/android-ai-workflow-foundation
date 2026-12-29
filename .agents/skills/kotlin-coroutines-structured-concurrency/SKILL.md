@@ -30,12 +30,12 @@ Tie coroutine scopes to the **caller's lifecycle**, not as a property on the cal
    - **Pattern 2:** Periodic or deferred → `WorkManager` / `BGTaskScheduler` with a one-shot `suspend` enqueue at startup.
    - **Pattern 3:** Synchronous consumer with no observable lifecycle (e.g., OTel `Sampler`, AIDL stub, broadcast bridge) → expose a named `suspend` function and launch at an explicit named call site (never `init`, never a `Bootable` auto-discovery interface).
    - **Review check:** Can a reader grep the launch site, know when it starts, observe if it's running/crashed, and stop/restart it? If not, refactor.
-5. **Never swallow `CancellationException` (§6):** Around any `suspend` call (in `suspend fun`, `launch`, Flow `collect`, etc.), broad `catch (e: Exception/Throwable)` and `runCatching` must rethrow `CancellationException`. Acceptable shapes:
+5. **Never swallow `CancellationException` (§6):** Around any `suspend` call (in `suspend fun`, `launch`, Flow `collect`, etc.), broad `catch (e: Exception/Throwable)` and `runCatching` must explicitly rethrow `CancellationException`. Acceptable shapes:
    - Separate `catch (e: CancellationException) { throw e }` before `catch (e: Exception)`.
    - `if (e is CancellationException) throw e` inside the catch.
-   - `currentCoroutineContext().ensureActive()` inside the catch.
    - `runCatching { ... }.onFailure { if (it is CancellationException) throw it; ... }`.
    - `runCatching { ... }.getOrThrow()`.
+   - Do **not** rely on `currentCoroutineContext().ensureActive()` as a general substitute for rethrowing `CancellationException`: if a child call throws `CancellationException` while the current `Job` is still active, `ensureActive()` returns without throwing and swallows cancellation. Use `ensureActive()` only to check the *current* job's cancellation state (e.g., cooperative loops).
    - Narrow carve-out: catching `TimeoutCancellationException` from your own `withTimeout`. Catching non-cancellation subtypes (`IOException`, domain errors) is fine.
 6. **Avoid `runBlocking` (§7):**
    - **App code:** Make the function `suspend`, or launch on a lifecycle scope at a non-suspending boundary. Legitimate blocking boundaries only: CLI `main`, synchronous Java interop, framework callbacks without suspending alternatives, migration shims (minimal body).
@@ -53,7 +53,7 @@ Tie coroutine scopes to the **caller's lifecycle**, not as a property on the cal
 | `private val scope = MainScope()` | Internal stored scope | Remove; make APIs `suspend` |
 | `@SingleIn(AppScope)` launching in `init` | Opaque DI launch (§5) | Pattern 1/2/3; explicit launch site |
 | `Initializer.initialize()` calls `launch` | Launching initializer (§5) | Register only; orchestrator owns launch |
-| `catch (e: Exception/Throwable/CancellationException)` with no rethrow | Swallowed cancellation (§6) | Rethrow `CancellationException` or `ensureActive()` |
+| `catch (e: Exception/Throwable/CancellationException)` with no rethrow | Swallowed cancellation (§6) | Explicitly rethrow `CancellationException` (`if (e is CancellationException) throw e`) |
 | `runCatching { suspendCall() }.onFailure { ... }` unguarded | Swallowed cancellation (§6) | Guard `if (it is CancellationException) throw it` or `.getOrThrow()` |
 | `runBlocking` in suspend-capable app code | Blocking bridge (§7) | Make `suspend` or launch at boundary |
 | `runBlocking` in tests | Real-time test (§7) | Use `runTest` |

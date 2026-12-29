@@ -29,6 +29,7 @@ Write only to `docs/features/<feature-id>/spec.md`, `feature_list.json`, and `PR
    - ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
    - UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
    - Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
+   - Installed optional plugins: also check `.agents/skills/` for installed catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`) matching touched technologies.
 ```
 
 ## 2. `.agents/agents/workflow-implementer.md`
@@ -61,6 +62,7 @@ Operate strictly inside the hydrated `.worktrees/impl-<feature-id>` worktree. Im
    - ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
    - UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
    - Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
+   - Installed optional plugins: also check `.agents/skills/` for installed catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`) matching touched technologies.
 ```
 
 ## 3. `.agents/agents/workflow-validator.md`
@@ -96,4 +98,5 @@ Never create, edit, or delete repository files (verified deterministically by `w
    - ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
    - UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
    - Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
+   - Installed optional plugins: also check `.agents/skills/` for installed catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`, `wear-compose-m3`) matching touched technologies.
 ```

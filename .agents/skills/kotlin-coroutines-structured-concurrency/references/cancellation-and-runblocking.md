@@ -36,11 +36,10 @@ catch (e: Exception) {
     logger.warn("load failed", e)
 }
 
-// ✅ ensureActive() when handling ordinary failures if the current coroutine may be cancelled
-try { api.load() }
-catch (e: Exception) {
+// ✅ Cooperative loop check only (NOT a substitute for rethrowing a caught CancellationException)
+for (item in items) {
     currentCoroutineContext().ensureActive()
-    logger.warn("load failed", e)
+    process(item)
 }
 
 // ✅ runCatching with explicit guard
@@ -56,6 +55,7 @@ runCatching { api.load() }.getOrThrow()
 
 Notes:
 - Applies inside any suspending body (`suspend fun`, `launch { }`, Flow `collect { }`, etc.) whenever a `suspend` call is inside the `try`.
+- Do **not** replace `if (e is CancellationException) throw e` with `currentCoroutineContext().ensureActive()` inside a broad `catch`: if a child coroutine throws `CancellationException` while the caller's `Job` is still active, `ensureActive()` will not throw and silently swallows the cancellation.
 - Catching `TimeoutCancellationException` narrowly around your own `withTimeout` to map to a domain result is fine. Do not swallow arbitrary cancellation.
 - Catching non-cancellation subtypes (`IOException`, domain exceptions) is always safe.
 
