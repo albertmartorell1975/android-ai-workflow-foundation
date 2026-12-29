@@ -5,371 +5,73 @@ description: Use when writing or reviewing Jetpack Compose layout APIs, modifier
 
 # Compose modifier and layout style
 
-## Core principle
-
-A composable that emits layout is a leaf the *parent* places — the parent decides position, size, alignment, padding. The composable's job is structure (what's inside), not placement (where it goes). Three rules follow:
-
-- **Declare a `modifier` parameter and apply it to the root**, so the parent can actually do its job. Hardcoding `.fillMaxWidth()` on a composable's root takes that decision away from every future caller.
-- **Construct modifier chains as one fluent expression**, not stepwise reassignments. Both compile to the same thing, but the chain *reads* as intent in one pass.
-- **Conditional rendering belongs where the condition applies.** A layout call whose only content is one `if` exists solely to hold the condition — push the `if` outside instead.
-
-These travel together because the same composable usually triggers all three: you declare its parameters (rule 1), the caller constructs a chain to position it (rules 2), and the body has a conditional you might be tempted to wrap (rule 3).
-
-## When to use this skill
-
-- You're writing a `@Composable fun` that calls a layout (`Box`, `Column`, `Row`, `LazyColumn`, `Text`, `Image`, `Surface`, `Card`, `Layout { … }`, anything from `compose.foundation.layout` or `compose.material*`) and its signature has no `modifier` parameter, or has one that isn't applied to the root, or has a hardcoded `.fillMaxWidth()`/`.padding(...)` on the root.
-- You see `var m = Modifier` followed by `m = m.padding(…)`, `m = m.background(…)`, etc.
-- A `modifier = …` argument has three or more chained calls on a single line.
-- A composable's body is `Layout { if (cond) Content() }` — one conditional, nothing else.
-
-## 1. Declare a `modifier` parameter
-
-For composables that emit layout, prefer a `modifier` parameter after required parameters and before content/lambda parameters, with a default of `Modifier`. The name is exactly `modifier` — not `mod`, not `m`, not `wrapperModifier`.
-
-```kotlin
-// ❌ BAD — no modifier param; caller can't position, size, or constrain this
-@Composable
-fun HomeScreenHeader(title: String, subtitle: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-```
-
-```kotlin
-// ✅ GOOD — parent decides width and padding; the composable describes structure only
-@Composable
-fun HomeScreenHeader(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-```
-
-The caller now writes `HomeScreenHeader(title, subtitle, Modifier.fillMaxWidth().padding(horizontal = 16.dp))` once, at the home screen — the only place that knows the layout actually wants those.
-
-## 2. Apply the caller's modifier to the root, and apply it first
-
-When the root layout already takes other arguments (alignment, arrangement, padding *that's intrinsic to the composable*), the caller-provided modifier still goes on the root layout's `modifier` parameter — and the composable's local chain is appended after.
-
-```kotlin
-// ❌ BAD — modifier accepted but never applied
-@Composable
-fun Avatar(url: String, modifier: Modifier = Modifier) {
-    Image(painter = rememberAsyncImagePainter(url), contentDescription = null)
-}
-
-// ❌ BAD — applied to a child, not the root; caller's size/position changes don't take
-@Composable
-fun Avatar(url: String, modifier: Modifier = Modifier) {
-    Box {
-        Image(
-            painter = rememberAsyncImagePainter(url),
-            contentDescription = null,
-            modifier = modifier,
-        )
-    }
-}
-
-// ❌ BAD — caller's modifier ends up last, so the composable's own size wins
-@Composable
-fun Avatar(url: String, modifier: Modifier = Modifier) {
-    Image(
-        painter = rememberAsyncImagePainter(url),
-        contentDescription = null,
-        modifier = Modifier
-            .clip(CircleShape)
-            .size(48.dp)
-            .then(modifier),
-    )
-}
-```
-
-```kotlin
-// ✅ GOOD — caller's modifier first, then the composable's intrinsic chain
-@Composable
-fun Avatar(url: String, modifier: Modifier = Modifier) {
-    Image(
-        painter = rememberAsyncImagePainter(url),
-        contentDescription = null,
-        modifier = modifier
-            .clip(CircleShape)
-            .size(48.dp),
-    )
-}
-```
-
-Order matters: in a modifier chain, the *earlier* segment is the outer wrapper. The caller's modifier should be the outermost so caller-provided `.size(...)` or `.padding(...)` can override the composable's defaults rather than being overridden by them.
-
-## 3. Don't hardcode layout decisions on the root
-
-If the composable's root has `.fillMaxWidth()`, `.padding(horizontal = 16.dp)`, `.height(56.dp)`, etc., the caller can't *not* have them. Those are layout choices the parent should own.
-
-```kotlin
-// ❌ BAD — every caller now fills max width whether they want to or not
-@Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),   // ← hardcoded
-    ) { Text(text) }
-}
-
-// ✅ GOOD — caller adds .fillMaxWidth() if (and only if) they want it
-@Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Button(onClick = onClick, modifier = modifier) { Text(text) }
-}
-```
-
-The carve-out is for modifiers that are part of the **identity** of the composable — what makes an `Avatar` an avatar (the `.clip(CircleShape)` and a default `.size(48.dp)`), not where it sits on the screen. Test: can you imagine a caller wanting a version of this composable *without* that modifier? If yes, push it out. If no (an avatar without `clip(CircleShape)` isn't an avatar), keep it — but put it *after* the caller's modifier in the chain (see §2).
-
-## 4. Construct modifier chains as one fluent expression
-
-Recomposition re-runs the composable body — every modifier expression is re-evaluated. Reassigning `var modifier =` step-by-step looks plausible but breaks the visual flow, invites further mutation, and produces nothing a chain doesn't.
-
-```kotlin
-// ❌ BAD — visual flow broken into reassignments; `var` invites more mutation
-@Composable
-fun Demo() {
-    var m = Modifier
-    m = m.padding(16.dp)
-    m = m.fillMaxSize()
-    Box(m) { }
-}
-
-// ❌ ALSO BAD — same shape, dressed up with .then()
-@Composable
-fun Demo() {
-    var m = Modifier
-    m = m.padding(16.dp)
-    m = m.then(Modifier.fillMaxSize())
-    Box(m) { }
-}
-```
-
-```kotlin
-// ✅ GOOD
-@Composable
-fun Demo() {
-    val m = Modifier
-        .padding(16.dp)
-        .fillMaxSize()
-    Box(m) { }
-}
-```
-
-`val`, not `var`: once the chain is built, nothing should re-bind it. The reassignment shape is what makes `var` look necessary; the chain shape doesn't need it.
-
-### Inline at the call site is fine for short chains
-
-For one or two calls, build the modifier inline. The "extract to a `val`" rule only earns its keep when the chain is long enough to be worth naming, or when the same chain repeats.
-
-```kotlin
-// ✅ GOOD — short chain inline
-Box(modifier = Modifier.fillMaxWidth()) { … }
-Box(modifier = Modifier.padding(8.dp).background(Color.Red)) { … }
-```
-
-### Conditional segments stay on the chain
-
-A common reason to reach for `var` is "the modifier depends on a condition." It doesn't — splice the condition inline:
-
-```kotlin
-// ✅ GOOD — conditional inside the chain, still one expression
-Box(
-    modifier = Modifier
-        .fillMaxWidth()
-        .then(if (selected) Modifier.background(Color.Red) else Modifier),
-)
-```
-
-`Modifier` (the empty modifier) is the identity element for `.then` — it lets you keep the chain shape when one branch contributes nothing.
-
-## 5. Multiline formatting at the call site
-
-When a `modifier` argument's chain has **three or more** calls, format multiline with one call per line. Indent the chain so the dotted calls align beneath the value.
-
-```kotlin
-// ❌ BAD — three+ calls on one line; hard to scan
-Box(
-    modifier = modifier.fillMaxSize().padding(16.dp).weight(1f),
-)
-
-// ✅ GOOD
-Box(
-    modifier = modifier
-        .fillMaxSize()
-        .padding(16.dp)
-        .weight(1f),
-)
-```
-
-One or two calls stay on a single line — the threshold is the call count, not the character count. If a single call has very long arguments, that's a different problem (extract a `val`, or shorten the arguments).
-
-This applies *only* to a parameter named `modifier`. Other fluent-style arguments aren't covered here.
-
-## 6. Hoist single conditionals out of the layout
-
-When a layout's *only* content is one `if`, the layout exists solely to "hold" the conditional. Move the `if` outside — the layout will only exist when it has something to show.
-
-```kotlin
-// ❌ BAD — Column always emitted; only its inner content is conditional
-@Composable
-fun A() {
-    Column {
-        if (showHeader) {
-            Text("Title")
-            Text("Subtitle")
-        }
-    }
-}
-
-// ✅ GOOD — Column only exists when it has content
-@Composable
-fun A() {
-    if (showHeader) {
-        Column {
-            Text("Title")
-            Text("Subtitle")
-        }
-    }
-}
-```
-
-The benefit isn't a performance win — the runtime handles both fine — it's that the second form *reads* as "header section, conditionally." The first reads as "always-on column that may or may not have content."
-
-### The carve-outs (and why)
-
-- **Layout carries visual semantics that aren't conditional.** When the layout call passes `modifier`, `contentAlignment`, `horizontalArrangement`, or `verticalAlignment`, those arguments describe the *container*, not the content. Hoisting the conditional either loses those (the container collapses with the content) or duplicates them into both branches. Leave it.
-
-  ```kotlin
-  // ✅ KEEP AS-IS — modifier on the container is doing visible work
-  @Composable
-  fun A(modifier: Modifier = Modifier) {
-      Box(modifier = modifier) {
-          if (something) {
-              Text("Bleh1")
-              Text("Bleh2")
-          }
-      }
-  }
-  ```
-
-- **There are siblings to the `if`.** The layout has other content; the `if` is just one piece. Hoisting either pulls the siblings out (changing the layout) or leaves a different shape behind. Leave it.
-
-- **`if … else …` with both branches contributing composables.** Both branches do work; nothing to hoist; the layout *is* the shared container.
-
-  ```kotlin
-  // ✅ KEEP AS-IS — both branches contribute to the layout
-  Box {
-      if (something) Text("Hint") else innerTextField()
-  }
-  ```
-
-## 7. Measure-phase constraint decoration
-
-When composable A captures a size and composable B must match it, **do not read the captured size in B's composable body** (`Modifier.height(state.dp)`). That ties B to composition whenever the measurement state changes.
-
-Capture in a layout callback on A; apply on B inside `Modifier.layout` so only layout invalidates:
-
-```kotlin
-fun Modifier.decorateMeasureConstraints(
-    decorate: (Constraints) -> Constraints,
-): Modifier = layout { measurable, incoming ->
-    val constraints = decorate(incoming).constrain(incoming)
-    val placeable = measurable.measure(constraints)
-    layout(placeable.width, placeable.height) {
-        placeable.placeRelative(0, 0)
-    }
-}
-```
-
-```kotlin
-// Hoisted at the common parent of both rows:
-//   var anchorHeightPx by remember { mutableIntStateOf(0) }
-
-// Measured row — write state only from onSizeChanged
-RowAnchor(Modifier.onSizeChanged { size -> if (size.height != anchorHeightPx) anchorHeightPx = size.height })
-
-// Sibling rows — read anchorHeightPx only inside layout
-RowSibling(
-    Modifier.decorateMeasureConstraints { incoming ->
-        if (anchorHeightPx > 0) {
-            // Clamp to incoming bounds so the constraint never exceeds the parent's max.
-            incoming.copy(minHeight = anchorHeightPx, maxHeight = anchorHeightPx)
-        } else {
-            incoming
-        }
-    },
-)
-```
-
-Use a composition-time fallback (fixed height) only while `anchorHeightPx` is `0`. See [`compose-state-deferred-reads`](../../catalog/compose-state-deferred-reads/SKILL.md) for the full cross-row pattern.
-
-## Quick reference
-
-| Symptom | Diagnosis | Fix |
-|---|---|---|
-| `@Composable fun Foo(text: String)` with `Column`/`Box`/`Text` in body | No `modifier` param (§1) | Add `modifier: Modifier = Modifier`; pass to root |
-| `modifier: Modifier = Modifier` declared but never referenced | Param ignored (§2) | Apply to root layout's `modifier` arg |
-| `modifier` passed to a child, not the root | Wrong target (§2) | Move to the outermost layout's `modifier` |
-| `modifier = Modifier.x().y().then(modifier)` | Caller's modifier last (§2) | Reorder: `modifier = modifier.x().y()` |
-| `modifier = modifier.fillMaxWidth().padding(...)` on a general-purpose component | Layout hardcoded (§3) | Remove the hardcoded calls; let callers add them |
-| Sibling composables in the file don't have `modifier` either | Spreading anti-pattern | Fix this one; fix siblings opportunistically |
-| `mod: Modifier = Modifier` or `wrapperModifier: Modifier = Modifier` | Wrong name (§1) | Rename to exactly `modifier` |
-| `var m = Modifier` followed by `m = m.xxx()` reassignments | Stepwise modifier construction (§4) | One fluent chain on a `val`, or build inline |
-| `var m = Modifier; m = m.then(Modifier.xxx())` | Same shape via `.then` (§4) | Collapse `.then(Modifier.x())` to `.x()` in the chain |
-| Modifier branch needs a condition | Reaching for `var` (§4) | `.then(if (c) Modifier.x() else Modifier)` inside the chain |
-| `modifier = modifier.a().b().c()` on one line | Long chain not formatted (§5) | One call per line, indented under the value |
-| `Layout { if (cond) X() }` with no other content and no layout-tuning args | Hoist (§6) | Move the `if` outside the layout |
-| `Box(modifier = …) { if (cond) X() }` | Layout carries semantics — leave (§6 carve-out) | Keep as-is |
-| `Box { if (cond) X() else Y() }` | Both branches contribute — leave (§6 carve-out) | Keep as-is |
-| Sibling lazy row reads `height(state)` from another row's measurement | Composition-time size coupling (§7) | Capture on measured row; apply via `decorateMeasureConstraints` on siblings |
-
-## When NOT to apply
-
-- **Composables that don't emit layout.** A `@Composable fun computeColor(): Color` or a `@Composable @ReadOnlyComposable` accessor doesn't emit a layout node. No `modifier` parameter needed (and a `@ReadOnlyComposable` couldn't accept one — see `compose-state-authoring`).
-- **`@Preview` functions.** Previews are throwaway entry points; the framework calls them with no caller. A `modifier` parameter would be unused dead weight.
-- **Test-only composables** inside `*Test` sources whose only caller is `composeTestRule.setContent { … }`. Same reasoning as previews.
-- **Internal layout primitives that take a `modifier` as their *first required* parameter** (very rare; framework-level). The rule is "first *optional* param"; some private utilities legitimately have `modifier` upfront as required.
-- **Modifier assembled imperatively from animation state.** A modifier built by appending values from `Animatable` or other procedural sources may legitimately need intermediate variables. The chain isn't the goal; readability is. If the chain becomes a worse expression, write the imperative form.
-- **Slot APIs that store modifiers** in a data class or builder (rare; usually framework-level code). The fluent-chain idea is about user-site construction.
-- **Test composables** pinning specific recomposition shapes — usually fine either way; don't refactor test composables purely for style.
-
-The declaration-side rules (§1–§3) should not be skipped merely because "this composable is internal", "only used in one place", "I'd rather not have the extra parameter on the signature", or "we know all the callers already". Those are exactly the rationalisations that produce composables that become single-use the day someone wants to call them twice.
-
-## Red flags during review
+## Core Principle
+
+A composable that emits layout describes **structure** (what's inside); its **parent** owns placement (position, size, alignment, padding).
+
+## When to Use
+
+- A `@Composable` emitting layout (`Box`, `Column`, `Row`, `LazyColumn`, `Text`, `Image`, `Surface`, `Card`, `Layout`, etc.) lacks a `modifier` parameter, ignores it, applies it to a child, or hardcodes `.fillMaxWidth()` / `.padding(...)` on its root.
+- Stepwise `var m = Modifier; m = m.padding(...)` reassignments.
+- A `modifier = ...` argument with 3+ chained calls on one line.
+- A layout whose only content is a single `if`.
+
+## Rules & Invariants
+
+1. **Declare `modifier` (§1):** For composables emitting layout, declare `modifier: Modifier = Modifier` after required parameters and before content/lambda parameters. Name it exactly `modifier` (not `mod`, `m`, or `wrapperModifier`).
+2. **Apply to root, first (§2):** Apply the caller's `modifier` to the outermost layout node's `modifier` parameter, **before** any intrinsic modifiers (`modifier = modifier.clip(CircleShape).size(48.dp)`, never `Modifier.x().then(modifier)`). Earlier segments wrap outer, so callers can override defaults.
+3. **No hardcoded root layout decisions (§3):** Do not put `.fillMaxWidth()`, `.padding(...)`, or `.height(...)` on the root. **Identity carve-out:** keep modifiers that define what the component *is* (e.g., `Avatar`'s `.clip(CircleShape).size(48.dp)`). Test: could a caller want it without that modifier? If yes, push it out. If no, keep it *after* the caller's `modifier`.
+4. **One fluent `val` chain (§4):** Never mutate `var m = Modifier` step-by-step (with or without `.then()`). Build one fluent chain on `val`, or inline for 1–2 calls. Splice conditions inline with `.then(if (selected) Modifier.background(...) else Modifier)` (`Modifier` is the identity element).
+5. **Multiline at 3+ calls (§5):** For a parameter named `modifier`, chains with **3 or more** chained calls use one call per line, indented beneath the value. 1–2 calls stay on one line (threshold is call count, not character length). Other fluent arguments are out of scope.
+6. **Hoist single conditionals (§6):** When a layout's *only* content is one `if`, move the `if` outside the layout. **Carve-outs (leave as-is):**
+   - Container passes visual/layout semantics (`modifier`, `contentAlignment`, `horizontalArrangement`, `verticalAlignment`).
+   - The `if` has sibling composables inside the layout.
+   - `if ... else ...` where both branches emit composables.
+7. **Measure-phase constraint decoration (§7):** When composable B must match composable A's measured size, do **not** read the captured size in B's composable body (`Modifier.height(state.dp)`). Capture on A via `onSizeChanged` and apply on B inside `Modifier.layout` (clamped with `.constrain(incoming)`), so only layout invalidates. Use a fixed-height composition fallback only while the captured value is `0`.
+
+## Quick Reference
+
+| Symptom | Fix |
+|---|---|
+| Layout composable has no `modifier` param (§1) | Add `modifier: Modifier = Modifier`; pass to root |
+| Wrong name (`mod`, `wrapperModifier`) (§1) | Rename to `modifier` |
+| `modifier` unused or passed to a child (§2) | Move to outermost layout node |
+| `Modifier.x().y().then(modifier)` (§2) | Reorder: `modifier = modifier.x().y()` |
+| Hardcoded `.fillMaxWidth()` / `.padding(...)` on root (§3) | Move to callers (unless intrinsic identity) |
+| `var m = Modifier; m = m.xxx()` or `.then(Modifier.xxx())` (§4) | Single fluent `val` chain or inline |
+| Conditional modifier forcing `var` (§4) | `.then(if (c) Modifier.x() else Modifier)` |
+| `modifier = modifier.a().b().c()` on one line (§5) | One call per line, indented under value |
+| `Layout { if (cond) X() }` with no container args/siblings (§6) | Hoist `if` outside layout |
+| `Box(modifier = ...) { if (cond) X() }` or `if/else` both emitting (§6) | Leave as-is |
+| Sibling reads `Modifier.height(state.dp)` from another row's measurement (§7) | Capture via `onSizeChanged`; apply via `Modifier.layout` |
+
+## When NOT to Apply
+
+- Non-layout composables (e.g., `@Composable fun computeColor(): Color` or `@ReadOnlyComposable` accessors).
+- `@Preview` functions and test-only composables (`*Test` sources called only from `setContent`).
+- Rare framework-level internal layout primitives with required leading `modifier`.
+- Imperatively assembled animation modifiers (e.g., `Animatable`) where a chain hurts readability.
+- Slot APIs storing modifiers in a data class or builder.
+- Test composables pinning specific recomposition shapes.
+
+Do **not** skip §1–§3 because a composable is `internal`, currently single-use, small, or because sibling functions lack `modifier` (fix opportunistically).
+
+## Red Flags During Review
 
 | Thought | Reality |
 |---|---|
-| "This composable is internal-only — adding `modifier` is over-engineering" | The parameter is eight characters and a default. It's not over-engineering; it's the convention. Skipping it is the over-engineering — it's a custom decision against the grain of every Compose API. |
-| "It's only used in one place, so I know the layout requirements" | "Only used in one place" describes today. The cost of the parameter is paid once; the cost of refactoring callers when the second use site appears is paid per caller. |
-| "The sibling composables in this file don't have `modifier` either, so I'm matching style" | Spreading an anti-pattern isn't matching style. Fix this one. Fix the siblings opportunistically. |
-| "The parent always wants `.fillMaxWidth()` here" | Then the parent passes `.fillMaxWidth()`. The composable doesn't decide that for callers it hasn't met yet. |
-| "I'll add it when someone needs it" | You're someone. You need it now (for the convention). The next caller won't add it either — they'll work around its absence. |
-| "It's a tiny composable — the modifier param is noise" | The param is eight characters at the declaration and zero characters at any call site that doesn't need it. The "noise" is imagined. |
-| "I added `modifier` but kept `.fillMaxWidth()` on the root so the home screen doesn't have to" | Then the *not*-home-screen caller can't unset it. Move the `.fillMaxWidth()` to the caller. |
-| "I need `var` for the modifier because the chain depends on a condition" | A conditional segment is `.then(if (c) Modifier.x() else Modifier)`, still on one chain. No `var` needed. |
-| "Three lines is too few to make multiline" | Three chained calls *is* the threshold. Below three, one line. At or above three, multiline. |
-| "The Column adds nothing but I'll keep it for symmetry" | Then hoist the conditional and keep the Column inside the consequent — symmetry preserved, no always-on container. |
-| "I'll put the `if` inside because the layout already exists" | "Already exists" is the bug. The layout shouldn't exist when the condition is false. |
+| "Internal / single-use / tiny — skip `modifier`" | Adding `modifier: Modifier = Modifier` is cheap once; retrofitting callers costs per caller. |
+| "Matching siblings without `modifier`" | Don't spread an anti-pattern. |
+| "Parent always wants `.fillMaxWidth()`" | Then the parent passes it; don't lock out future callers. |
+| "Need `var` for conditional modifiers" | Use `.then(if (c) Modifier.x() else Modifier)`. |
+| "3 calls fits on one line" | 3 calls is the multiline threshold. |
+| "Keep `Column { if (cond) ... }` for symmetry" | Hoist the `if` so the container doesn't exist when false. |
+
+## References
+
+- **For before/after Kotlin examples of rules §1–§7 and `decorateMeasureConstraints`:** read [references/modifier-examples.md](references/modifier-examples.md).
 
 ## Related
 
-- [`compose-slot-api-pattern`](../../catalog/compose-slot-api-pattern/SKILL.md) — the other half of declaring a reusable composable's public API: take `@Composable () -> Unit` slots for variable content. A reusable component takes both a `modifier` parameter *and* slots — caller owns placement *and* what to place.
-- [`compose-state-deferred-reads`](../../catalog/compose-state-deferred-reads/SKILL.md) — back-writing across phases and deferred measurement reads.
+- [`compose-slot-api-pattern`](../../catalog/compose-slot-api-pattern/SKILL.md) — slot parameters for reusable composables.
+- [`compose-state-deferred-reads`](../../catalog/compose-state-deferred-reads/SKILL.md) — cross-phase back-writes and deferred measurement reads.

@@ -1,6 +1,6 @@
 ---
 name: kotlin-style
-description: Strict adherence to Official Kotlin Coding Conventions for the project. Ensures consistency in code layout, naming, and structure to minimize technical debt.
+description: Use when authoring or reviewing Kotlin classes, naming, modifier order, imports, KDoc/comments, error handling, extension boundaries, or exhaustive `when` branches. Enforces Official Kotlin Coding Conventions and human-first concise documentation.
 version: 1.2.0
 keywords:
   - kotlin
@@ -50,9 +50,9 @@ Always follow the **canonical order** of Kotlin modifiers to avoid lint warnings
 *   Trailing Commas: Always use trailing commas in multi-line parameter lists to reduce diff noise.
 
 ## 6. Documentation
-*   **Concise English KDoc**: Author concise (1–3 sentence) plain-English KDoc (`/** ... */`) inline during implementation strictly for `public` APIs (domain contracts, UseCases, ViewModels, root reusable composables) and non-trivial `internal` helpers carrying meaningful invariants. Keep KDoc in plain text by default (use `[Symbol]` references only when imported in the same file).
+*   **Concise Human-First KDoc**: Author short, direct, plain-English KDoc (`/** ... */`, 1–3 sentences) inline during implementation strictly for `public` APIs (domain contracts, UseCases, ViewModels, root reusable composables) and non-trivial `internal` helpers carrying meaningful invariants. State the non-obvious *why*, contract, or invariant—avoid AI filler adjectives (*"seamlessly"*, *"comprehensive"*, *"leverages"*) and never paraphrase the function name or obvious code. Keep KDoc in plain text by default (use `[Symbol]` references only when imported in the same file).
 *   **Zero-KDoc Zones**: Never add KDoc to `private` declarations, `*Primitives`/constant bags, plain DTOs, Room `@Entity`/`@Dao`, trivial 1:1 mappers, `@Binds`-only Hilt modules, `@Preview` functions, `*Test.kt` files, 1:1 delegating wrappers, or obvious `@param` tags (`modifier`, `text`, `color`, `onClick`, `content`, etc.).
-*   **Inline Comments**: Keep inline comments minimal and strictly in English, explaining only non-obvious operational logic.
+*   **Inline Comments**: Keep inline comments short, plain English, and rare—explain only non-obvious *why*, invariants, or operational workarounds, never restating what the code already says.
 
 ## 7. Error Handling & Logic Flow
 *   **No Control Flow via Exceptions**: NEVER use `try-catch` blocks to manage standard application logic or navigation. 

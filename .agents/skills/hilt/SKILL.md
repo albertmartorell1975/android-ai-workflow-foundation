@@ -1,6 +1,6 @@
 ---
 name: hilt
-description: Official guidelines, clean architecture boundaries, static graph optimizations, and comprehensive multibinding patterns for the project.
+description: Enforce Dagger Hilt dependency injection rules across Clean Architecture modules. Use when writing or reviewing @Module, @Binds, @Provides, @Qualifier, @HiltViewModel, @HiltWorker, multibindings (@IntoSet/@IntoMap/@JvmSuppressWildcards), dagger.Lazy, or @TestInstallIn tests.
 version: 1.3.0
 ecosystem: Android, Kotlin, Dagger, Hilt, Jetpack Compose
 keywords:

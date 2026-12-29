@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.6.0] - 2026-12-29
+
+Introduced **progressive disclosure**, **3-layer hybrid subagent skill loading**, deterministic diff-based skill routing, automated skill hygiene enforcement, pragmatic pruning governance, and human-first / concept-first documentation standards across the Foundation—cutting baseline subagent context preload with zero loss of architectural rules.
+
+### Added
+* **3-Layer Hybrid Subagent Skill Loading ([`SUBAGENT_SKILLS.json`](.agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json), [`SUBAGENTS_TEMPLATE.md`](.agents/skills/workflow-initializer/references/SUBAGENTS_TEMPLATE.md), `subagents/{claude,cursor,gemini}.md`):** Slimmed static role preload to minimal core skills (`workflow-planner`, `workflow-implementer` + `compiler`/`kotlin-style`, `workflow-validator` + `compiler`/`kotlin-style`). Feature-specific skills load via `spec.md` `## Required Skills` (Layer 2) or a compact JIT fallback routing table (Layer 3) for legacy specs without that section.
+* **Diff-Based Skill Detector ([`static-audit.mjs`](.agents/skills/workflow-validator/scripts/static-audit.mjs)):** Added optional `--spec <path>` support plus exported `parseRequiredSkillsFromSpec` and `detectTriggeredSkillsFromDiff` helpers emitting non-blocking `TRIGGERED_DIFF_SKILLS` and `UNDECLARED_DIFF_SKILLS` advisories (exit `0`) so touched Android domains are caught deterministically without blocking or deadlocking.
+* **Deterministic Skills Hygiene Gate ([`tests/skills-hygiene.test.mjs`](tests/skills-hygiene.test.mjs)):** Auto-discovered by `npm test` to enforce bidirectional registry sync (33 active skills), KB size budgets, YAML frontmatter trigger hygiene, `SUBAGENT_SKILLS.json` preload ceilings, zero orphan `references/` files, and the `AGENTS_TEMPLATE.md` size cap.
+* **Pragmatic Pruning Governance ([`foundation-evolve/SKILL.md`](.agents/skills/foundation-evolve/SKILL.md), `skill-creator`):** Added lifecycle rules for retiring stale skills and auditing skill bloat during evolution.
+
+### Changed
+* **Progressive Disclosure Refactor of Monolithic Skills:** Split verbose examples and edge-case matrices from oversized active skills into linked `references/` files with zero rules lost, and upgraded frontmatter `description` triggers (`Use when...`) across active Android/Kotlin skills including [`kotlin-style`](.agents/skills/kotlin-style/SKILL.md).
+* **Human-First Concise Prose & Concept-First SSOT ([`AGENTS.md`](AGENTS.md), [`AGENTS_TEMPLATE.md`](.agents/skills/workflow-initializer/references/AGENTS_TEMPLATE.md), [`docs/overview.md`](docs/overview.md), [`README.md`](README.md), [`.agents/skills/README.md`](.agents/skills/README.md)):** Standardized short, plain-English comments/KDoc (non-obvious *why* only; no AI filler) and concept-first documentation linking once to canonical sources instead of repeating exhaustive path, glob, or flag catalogs.
+* **Role & Spec Alignment (`workflow-planner`, `workflow-orchestrator`, `workflow-implementer`, `workflow-validator`):** Added `## 2. Required Skills` to the unified `spec.md` template (renumbering sections 3–8 and updating cross-references), forwarded declared skills at delegation time, wired `--spec` into self-verification and Phase 3B audits, and flagged inflated AI prose or code-paraphrasing comments as non-blocking `Minor` findings.
+
+### Upgrade Checklist (Consuming Projects)
+1. Run `npx skills update` (or `npx skills add albertmartorell1975/android-ai-workflow-foundation -y`) to pull the slimmed v3.6.0 skills and `static-audit.mjs --spec` support.
+2. Refresh your provider-native subagent files (`.agents/agents/`, `.claude/agents/`, or `.cursor/agents/`) from the updated `workflow-initializer` templates so they use minimal core preload plus the JIT fallback routing table.
+3. Optional: add the concise human-first / concept-first bullet from `AGENTS_TEMPLATE.md` to your project's `AGENTS.md` (keeping it under 120 lines / 6 KB). Existing `spec.md` files without `## 2. Required Skills` continue to work via the fallback routing table and `static-audit.mjs` advisories; if your project also has installed optional catalog plugins (e.g., `firebase-*`, `navigation-3`, `camerax`), add applicable plugin names to `## 2. Required Skills` (or load them JIT) when regenerating subagents.
+
+---
+
 ## [3.5.1] - 2026-12-29
 
 Deterministic, cross-OS (`macOS`, `Linux`, `Windows` PowerShell 5.1 / 7) and multi-provider (`Antigravity`, `Claude Code`, `Cursor`) **Security Harness Hardening** tailored strictly to native Android workflows — protecting developer-machine credentials, blocking CLI token extraction and subagent exfiltration, tightening Android CLI worktree boundaries, and catching indirect Gradle/test secret leaks without adding new agents, skills, or hook files.

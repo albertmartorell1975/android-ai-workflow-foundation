@@ -1,8 +1,8 @@
 # Visual Assets — Spec Template, Prompt Recipe & WebP Conversion
 
-## 1. `spec.md` §4 Table Template (`workflow-planner`)
+## 1. `spec.md` §5 Table Template (`workflow-planner`)
 
-Include this block under `§4 UI/UX & Visual Assets` **only** when a feature introduces or modifies graphic assets:
+Include this block under `§5 UI/UX & Visual Assets` **only** when a feature introduces or modifies graphic assets:
 
 ```markdown
 ### Visual Assets Plan

@@ -75,7 +75,7 @@ git -C .worktrees/impl-<feature-id> status --porcelain
 # Must be empty before invoking workflow-validator.
 
 # Capture the deterministic Enforcement Manifest to pass into workflow-validator
-node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id> --cwd .worktrees/impl-<feature-id>
+node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id> --cwd .worktrees/impl-<feature-id> --spec docs/features/<feature-id>/spec.md
 # Fail-closed: if static-audit.mjs exits non-zero or omits the Enforcement Manifest, HALT and escalate — never invoke workflow-validator or evaluate ACCEPT without a complete manifest.
 ```
 
@@ -159,7 +159,7 @@ Once `workflow-validator` returns `ACCEPT` (or explicit `Human Override` is reco
    PUBLISHED_CODE_SHA=$(git rev-parse --short HEAD)
    ```
    - **If parity fails**: **HALT immediately** — do NOT mark `status: "accepted"` / `"accepted_override"` or update `last_verified_sha`; resolve the divergence (re-running `workflow-validator` for `ACCEPT`, or re-verifying against `OVERRIDE_SHA` for `Human Override`) before continuing.
-   - **If parity passes**: mark `[x]` completed items in `spec.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 5 or Implementer notes, update `validation-report.md` and `feature_list.json` cleanly without conflating override with validation:
+   - **If parity passes**: mark `[x]` completed items in `spec.md`, update durable Markdown docs (`ARCHITECTURE.md`, `CONSTRAINTS.md`, `README.md`) when required by `spec.md` Section 6 or Implementer notes, update `validation-report.md` and `feature_list.json` cleanly without conflating override with validation:
      - **Normal `ACCEPT`**: record `PUBLISHED_CODE_SHA` alongside origin `VALIDATED_SHA` in `validation-report.md`, and set `feature_list.json` to `status: "accepted"` and `last_verified_sha: "<PUBLISHED_CODE_SHA>"`.
      - **Explicit `Human Override`**: record `PUBLISHED_CODE_SHA`, `OVERRIDE_SHA`, human authorization, and unvalidated-delta disclosure in `validation-report.md` (never presenting the override as a Validator `ACCEPT`), and set `feature_list.json` to `status: "accepted_override"` and `last_verified_sha: null`.
      Update compact `PROGRESS.md` (strictly ≤ 80 lines / 4 KB), and commit the docs/harness layer atomically.

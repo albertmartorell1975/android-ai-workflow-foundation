@@ -5,210 +5,96 @@ description: "Use when adding or refactoring interactive Jetpack Compose UI that
 
 # Compose state hoisting
 
-## Core principle
+## Core Principle
 
-Hoist state only as far as the logic needs it. Keep simple UI element state local, move shared UI element state to the lowest common composable owner, extract a plain state holder when UI-only behavior becomes a concept, and use a screen state holder when business logic or app data is involved. At the screen boundary, keep state-holder wiring separate from plain state-driven UI rendering.
+Hoist state only as far as the logic needs it: simple UI element state stays local; shared UI element state moves to the lowest common composable; coordinated UI-only behavior becomes a plain state holder; business logic or app data belongs in a screen state holder (`ViewModel` / component). At the screen boundary, keep wiring separate from state-driven rendering.
 
-## Review procedure
+## Review Procedure
 
-1. List the state, operations, app dependencies, event streams, and imperative effects involved.
-2. Assign each item to the lowest owner that needs to read or change it using the decision guide below.
-3. Extract a plain state holder only when coordinated UI-only behavior has become a concept.
-4. When a screen mixes app wiring with layout, keep a small state-holder composable and move rendering to a plain state-driven composable.
-5. Pass immutable UI state and explicit event callbacks across that boundary; keep UI mechanics in composition unless business logic needs their values.
-6. Load focused effect, testing, focus, or deferred-read skills when those concerns need deeper treatment.
-7. Finish when the UI can be previewed and tested without app dependencies, business work remains in the screen state holder, and no state has been hoisted farther than its logic requires.
+1. List the state, operations, app dependencies, event streams, and imperative effects.
+2. Assign each item to the lowest owner using the decision guide below.
+3. Extract a plain state holder only when coordinated UI-only behavior forms a clear concept.
+4. When a screen mixes app wiring with layout, keep a small wiring composable and move rendering to a plain UI composable.
+5. Pass immutable UI state and explicit event callbacks across the boundary; keep UI mechanics in composition unless business logic needs their values.
+6. Load focused effect, testing, focus, or deferred-read skills when needed.
+7. Finish when the UI can be previewed and tested without app dependencies, business work stays in the screen state holder, and nothing is hoisted farther than needed.
 
-## Decision guide
+## Decision Guide
 
 | Situation | Owner |
 |---|---|
-| One composable reads/writes simple state | Keep local with `remember` / `rememberSaveable` |
-| Sibling or parent composables need to read/write it | Hoist state and events to their lowest common composable ancestor |
-| Related UI element state plus UI logic is making a composable hard to read, preview, or test | Extract a plain state holder class remembered in composition |
-| Repository calls, persistence, business rules, or screen UI state production are involved | Use a screen-level state holder such as a `ViewModel` or component |
-| A screen composable collects app state/effects and also owns most layout | Keep a small wiring composable and extract a plain UI composable that takes immutable state and callbacks |
+| One composable reads/writes simple state | Local `remember` / `rememberSaveable` |
+| Siblings or parent need to read/write it | Hoist state and events to lowest common composable ancestor |
+| Related UI element state + UI logic obscures readability/previews/tests | Plain state holder class remembered in composition |
+| Repository calls, persistence, business rules, or screen UI state | Screen state holder (`ViewModel` / component) |
+| Screen collects app state/effects and owns most layout | Small wiring composable + plain UI composable taking immutable state and callbacks |
 
-UI element state includes things like expansion, sheet visibility, scroll position, focus, text field editing state, selection, and animation/interaction state. Screen UI state is app data prepared for display.
+UI element state: expansion, sheet visibility, scroll position, focus, text field editing, selection, animation/interaction state. Screen UI state: app data prepared for display. If UI element state drives business logic (e.g., query powering repository suggestions), keep it in the screen state holder.
 
-If UI element state is an input to business logic, it may need to live in the screen state holder too. For example, text used to query repository-backed suggestions belongs with the state holder that produces those suggestions.
+## Plain State Holder Rules
 
-## Plain state holder trigger
-
-Extract a plain state holder when several of these are true:
-
+Extract a plain state holder (with a `remember...State` factory) when several apply:
 - Multiple related `remember` values are coordinated by the same callbacks.
-- Scroll, focus, text, selection, or sheet state needs named operations such as `clear`, `submit`, `jumpToTop`, or `openFilters`.
-- Derived UI flags are scattered through the composable.
-- Child composables receive mechanics they do not conceptually own.
-- Previews or tests must drive a long sequence of UI details to check one behavior.
-- Helper functions need many state parameters just to keep the composable readable.
+- Scroll, focus, text, selection, or sheet state needs named operations (`clear`, `submit`, `jumpToTop`, `openFilters`).
+- Derived UI flags are scattered in the composable, or helpers take many state parameters.
+- Child composables receive mechanics they don't own, or previews/tests must drive long UI sequences.
 
-Do not extract for one boolean, one text field, or trivial show/hide logic. Ceremony is not separation of concerns.
+Do **not** extract for one boolean, one text field, or trivial show/hide logic.
 
-## Pattern
+## Composition Ownership & Saving State
 
-Use a plain class for UI element state and UI logic, plus a `remember...State` function for composition-owned objects:
+- Plain state holders created with `remember` match the composable lifecycle — ideal for `LazyListState`, `FocusRequester`, `PagerState`, `DrawerState`, `TextFieldState`.
+- Keep suspend UI operations needing a frame clock (scroll/drawer animations) in a composition-scoped coroutine (`rememberCoroutineScope`, `LaunchedEffect`), **not** `viewModelScope`.
+- Use `rememberSaveable` / custom `Saver` only for minimal serializable values surviving Activity/process recreation (query, filter IDs, tab key) — never save runtime objects (`LazyListState`, `FocusRequester`, scopes, callbacks).
 
-```kotlin
-@Stable
-class ProductSearchState(
-    query: String,
-    private val listState: LazyListState,
-    private val focusRequester: FocusRequester,
-) {
-    var query by mutableStateOf(query)
-        private set
-
-    var filtersOpen by mutableStateOf(false)
-        private set
-
-    val canClear: Boolean
-        get() = query.isNotEmpty()
-
-    fun updateQuery(value: String) {
-        query = value
-    }
-
-    fun clear() {
-        query = ""
-        focusRequester.requestFocus()
-    }
-
-    suspend fun jumpToTop() {
-        listState.animateScrollToItem(0)
-    }
-}
-
-@Composable
-fun rememberProductSearchState(
-    initialQuery: String = "",
-    listState: LazyListState = rememberLazyListState(),
-    focusRequester: FocusRequester = remember { FocusRequester() },
-): ProductSearchState {
-    return remember(listState, focusRequester) {
-        ProductSearchState(initialQuery, listState, focusRequester)
-    }
-}
-```
-
-The composable renders from the state holder and calls intent-style methods. If a parent needs to coordinate the same UI behavior, accept the state holder as a parameter with a default:
-
-```kotlin
-@Composable
-fun ProductSearchPanel(
-    state: ProductSearchState = rememberProductSearchState(),
-    modifier: Modifier = Modifier,
-) {
-    val scope = rememberCoroutineScope()
-
-    SearchField(
-        query = state.query,
-        onQueryChange = state::updateQuery,
-        onClear = state::clear,
-    )
-
-    JumpToTopButton(onClick = {
-        scope.launch { state.jumpToTop() }
-    })
-}
-```
-
-## Composition ownership
-
-Plain state holders created with `remember` follow the composable lifecycle. This makes them a good home for Compose UI objects such as `LazyListState`, `FocusRequester`, `PagerState`, `DrawerState`, and `TextFieldState`.
-
-Keep suspend UI operations that require a frame clock, such as scroll or drawer animations, in a composition-scoped coroutine (`rememberCoroutineScope`, `LaunchedEffect`, or another composition-owned scope). Do not move those calls to `viewModelScope`.
-
-## Saving state
-
-Use `rememberSaveable` or a custom `Saver` only for values that should survive Activity or process recreation, such as a query string, selected filter IDs, or a current tab key.
-
-Do not try to save runtime objects like `LazyListState`, `FocusRequester`, coroutine scopes, or callbacks directly. Save the minimal serializable values needed to rebuild behavior.
-
-## Split screen wiring from UI rendering
-
-When a screen takes a `ViewModel`, component, controller, navigator, repository, or service, keep that dependency in a small state-holder composable. Collect app state and effects there, then pass immutable UI state and explicit event callbacks to a plain UI composable.
-
-```kotlin
-@Composable
-fun ProfileScreen(component: ProfileComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsStateWithLifecycle()
-
-    ProfileScreen(
-        state = state,
-        onNameChange = component::onNameChange,
-        onSaveClick = component::save,
-        onBackClick = component::back,
-        modifier = modifier,
-    )
-}
-
-@Composable
-fun ProfileScreen(
-    state: ProfileUiState,
-    onNameChange: (String) -> Unit,
-    onSaveClick: () -> Unit,
-    onBackClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // Layout only.
-}
-```
-
-Use the boundary deliberately:
+## Screen Wiring vs Plain UI Boundary
 
 | Concern | State-holder composable | Plain UI composable |
 |---|---|---|
-| Collect app/business state and one-shot effects | Yes | No |
-| Hold dependency-injected objects | Yes | No |
-| Accept immutable UI state and event callbacks | Usually passes them through | Yes |
-| Own layout, modifiers, semantics, and test tags | No or minimal | Yes |
-| Own Compose runtime objects such as `LazyListState` or `FocusRequester` | No | Yes, directly or in a plain UI state holder |
-| Receive business-relevant values or intents derived from UI mechanics | Yes | Supplies them without exposing runtime objects |
+| Collect app/business state & one-shot effects | Yes | No |
+| Hold DI objects | Yes | No |
+| Accept immutable UI state & event callbacks | Passes through | Yes |
+| Own layout, modifiers, semantics, test tags | No or minimal | Yes |
+| Own `LazyListState` / `FocusRequester` | No | Yes (direct or plain holder) |
+| Receive business-relevant values/intents from UI | Yes | Supplies without leaking runtime objects |
 
-Pass the smallest useful UI contract:
+Contract rules:
+- Prefer a dedicated immutable `UiState` and explicit event callbacks over passing the state holder down the tree.
+- Keep navigation as intent-describing callbacks; map domain models to UI models when needed.
+- Pass provider lambdas for frame-rate values read in layout/draw ([`compose-state-deferred-reads`](../../catalog/compose-state-deferred-reads/SKILL.md)).
+- Handle navigation, snackbars, analytics, and event flows near the state holder (extract a small sibling effect handler if it grows; see [`compose-side-effects`](../compose-side-effects/SKILL.md)).
+- Do **not** split tiny one-off composables, design-system primitives taking plain values/slots/modifiers, or trivial wrappers without an app dependency.
 
-- Prefer a dedicated immutable `UiState` when the screen has cohesive state.
-- Prefer explicit event callbacks over passing the whole state holder through the tree.
-- Keep navigation as callbacks that describe user intent.
-- Map domain models to UI models when direct use would pull business rules into rendering.
-- Pass provider lambdas for frame-rate values that should be read in layout or draw, per [`compose-state-deferred-reads`](../../catalog/compose-state-deferred-reads/SKILL.md).
+## RED/GREEN Agent Scenarios
 
-Handle navigation, snackbar, analytics, or event collection near the state holder, where the source and imperative target are available. If effect handling grows, extract a small sibling effect handler rather than passing the state holder into the UI composable. Use [`compose-side-effects`](../compose-side-effects/SKILL.md) for effect APIs, keys, cleanup, and stale captures.
+1. Screen takes a component, collects `StateFlow`, handles navigation, and owns layout → GREEN splits into small wiring composable + plain UI composable.
+2. Search query drives repository suggestions while `LazyListState` and `FocusRequester` coordinate UI → GREEN moves query/suggestions to screen state holder; keeps runtime objects in UI/plain holder.
+3. Stateless design-system badge taking values, slots, and modifier → GREEN does **not** add a state-holder overload or `ViewModel`.
 
-Do not create a state-holder/UI overload for every small composable. Split at a screen or cohesive section boundary when doing so removes app dependencies from meaningful UI that should be previewed, tested, or reused.
-
-Do not apply the split to tiny one-off composables that already take plain values and callbacks, design-system primitives that should expose slots and modifiers, or wrappers that would only forward one primitive without isolating an app dependency.
-
-## RED/GREEN agent scenarios
-
-For each scenario, establish RED by omitting or reverting the relevant rule, then restore the skill and require the GREEN outcome.
-
-1. A screen takes a component, collects `StateFlow`, handles a navigation event, and owns most layout. GREEN keeps the component, collection, and effect handling in a small wiring composable, then extracts a plain UI composable with immutable state and callbacks.
-2. Novel case: a search query drives repository-backed suggestions while a `LazyListState` and `FocusRequester` coordinate the UI. GREEN moves the query and suggestion logic to the screen state holder, but keeps the Compose runtime objects in the plain UI or a plain UI state holder.
-3. Over-application counterexample: a stateless design-system badge takes plain values, slots, and a modifier. GREEN does not create a state-holder/UI overload or introduce a `ViewModel` merely for structural symmetry.
-
-## Common mistakes
+## Common Mistakes
 
 | Mistake | Fix |
 |---|---|
-| Hoisting every local state value to a parent "just in case" | Hoist to the lowest owner that actually reads or writes it |
-| Extracting a plain state holder for one boolean | Keep simple private UI state local |
-| Putting repository calls or product rules in a Compose state holder | Move that logic to a screen state holder such as a `ViewModel` or component |
-| Keeping text or selection local when it drives repository-backed screen state | Move that input to the screen state holder with the business logic |
-| Passing a state holder deep into unrelated children | Pass plain values and callbacks unless the child truly coordinates the holder's behavior |
-| Treating the holder as a dumping ground for a whole screen | Split by cohesive UI behavior, such as search input, sheet coordination, or list controls |
-| Calling animation suspend functions from `viewModelScope` | Use a composition-scoped coroutine |
-| A screen composable takes a component and renders all layout | Extract a plain UI overload that takes state and callbacks |
-| Child composables take a `ViewModel` or component | Pass only the values and callbacks each child needs |
+| Hoisting local state "just in case" | Hoist to the lowest owner that reads/writes it |
+| Plain state holder for one boolean | Keep simple private UI state local |
+| Repository calls or product rules in a Compose state holder | Move to screen state holder (`ViewModel` / component) |
+| Keeping query/selection local when it drives repo state | Move input to the screen state holder |
+| Passing state holder deep into unrelated children | Pass plain values and callbacks |
+| Dumping an entire screen into one plain holder | Split by cohesive UI behavior |
+| Calling animation `suspend` functions from `viewModelScope` | Use a composition-scoped coroutine |
+| Screen takes component and renders all layout | Extract plain UI overload taking state and callbacks |
+| Child composables take a `ViewModel` or component | Pass only needed values and callbacks |
 | UI rendering performs navigation or collects app event flows | Handle effects beside the screen state holder |
-| Every small composable gets a state-holder overload | Split only at screen or cohesive section boundaries |
+| Giving every small composable a state-holder overload | Split only at screen or cohesive section boundaries |
+
+## References
+
+- **For `ProductSearchState` and `ProfileScreen` Kotlin examples:** read [references/hoisting-examples.md](references/hoisting-examples.md).
 
 ## Related
 
-- [`compose-state-authoring`](../compose-state-authoring/SKILL.md) — correct local `remember` and mutable state authoring.
-- [`compose-side-effects`](../compose-side-effects/SKILL.md) — choose effect APIs and composition-scoped coroutine boundaries.
-- [`compose-focus-navigation`](../../catalog/compose-focus-navigation/SKILL.md) — focus state, requesters, and keyboard/D-pad behavior.
-- [`testing-setup`](../testing-setup/SKILL.md) - project testing strategy (pure JVM tests, `@Preview`s, black-box validation via `android-cli`).
-- [`kotlin-multiplatform-expect-actual`](../../catalog/kotlin-multiplatform-expect-actual/SKILL.md) — keep shared UI plain while platform services stay behind semantic boundaries.
+- [`compose-state-authoring`](../compose-state-authoring/SKILL.md) — local `remember` and mutable state authoring.
+- [`compose-side-effects`](../compose-side-effects/SKILL.md) — effect APIs and composition-scoped coroutines.
+- [`compose-focus-navigation`](../../catalog/compose-focus-navigation/SKILL.md) — focus state, requesters, D-pad/keyboard.
+- [`testing-setup`](../testing-setup/SKILL.md) — pure JVM tests, `@Preview`s, black-box validation.
+- [`kotlin-multiplatform-expect-actual`](../../catalog/kotlin-multiplatform-expect-actual/SKILL.md) — shared plain UI over platform services.

@@ -303,6 +303,8 @@ This is the heart of the loop. You've run the test cases, the user has reviewed 
 
 4. **Look for repeated work across test cases.** Read the transcripts from the test runs and notice if the subagents all independently wrote similar helper scripts or took the same multi-step approach to something. If all 3 test cases resulted in the subagent writing a `create_docx.py` or a `build_chart.py`, that's a strong signal the skill should bundle that script. Write it once, put it in `scripts/`, and tell the skill to use it. This saves every future invocation from reinventing the wheel.
 
+5. **Deterministic-First & Pragmatic A/B Pruning.** Whenever a recurring rule can be enforced mechanically (lint, compiler error, `static-audit.mjs`, or a `node:test` check), prefer a 0-token deterministic check over adding prose to `SKILL.md`. Before adding or keeping verbose guidance, confirm it prevents a real observed failure mode on target models rather than theoretical noise; move examples and extended tables into `references/` to stay within the KB size budget, and retire redundant prose only when A/B evidence shows target models consistently follow the rule without it.
+
 This task is pretty important (we are trying to create billions a year in economic value here!) and your thinking time is not the blocker; take your time and really mull things over. I'd suggest writing a draft revision and then looking at it anew and making improvements. Really do your best to get into the head of the user and understand what they want and need.
 
 ### The iteration loop

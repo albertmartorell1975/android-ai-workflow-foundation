@@ -1,6 +1,6 @@
 ---
 name: design-system-governance
-description: Codifies A11y, RTL, Adaptive, and Reusability standards for the Design System.
+description: Enforce Design System A11y, RTL, adaptive scaling, motion, and Compose component API standards. Use when creating or reviewing reusable UI components (MM*), typography tokens, 12.sp/48dp minimums, multipreviews, Roborazzi snapshots, or UI resource conversion to WebP.
 metadata:
   author: Albert Martorell Garcia
   version: 1.2.0
