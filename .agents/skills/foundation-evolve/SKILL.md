@@ -1,42 +1,39 @@
 ---
 name: foundation-evolve
-description: Promote new or modified project skills to the Android AI Workflow Foundation repository and govern skill pruning. Use when any file under .agents/skills/ is added, edited, or deleted, or when asked to evolve, sync, or prune Foundation skills and subagent templates.
+description: Promote new or modified project skills to the Android AI Workflow Foundation repository on explicit developer request and govern skill pruning. Use when the developer explicitly asks to evolve, promote, sync, or prune Foundation skills and subagent templates.
 metadata:
   author: Albert Martorell Garcia
-  version: 1.3.1
+  version: 1.3.2
   keywords:
-  - automation
   - maintenance
   - foundation
   - synchronization
+  - skill-governance
 ---
 # Foundation Evolution Specialist
 
-This skill automates the process of promoting locally developed skills to the official Foundation repository.
+This skill governs promoting locally refined skills to the Android AI Workflow Foundation repository with explicit developer approval.
 
 ## Operational Workflow
 
-### 1. Automatic Trigger (MANDATORY)
-Agents MUST invoke this skill automatically before finishing any task if any file within the `.agents/skills/` directory of the working project has been created, modified, or deleted.
+### 1. Opt-In Trigger Only (Explicit User Consent Required)
+- **Never run automatically** and **never access or modify another repository on the user's behalf** without explicit approval.
+- If a task created, edited, or deleted files under the current project's `.agents/skills/`, simply note the change in your summary and ask whether the developer wants to promote it to the Foundation repository. Proceed to Section 2 **only** after the developer explicitly confirms.
 
-### 2. Manual Promotion
-When the user asks to "evolve the foundation" with a specific skill:
+### 2. Controlled Skill Promotion
+When the developer explicitly asks to promote a specific skill to the Foundation repository:
 
-1. **Target Identification**: Locate the developer's local Foundation repository clone in strict order: first check `FOUNDATION_REPO_PATH` (if set and pointing to a valid clone); only if unset or invalid, fall back to the sibling `../android-ai-workflow-foundation` directory; if neither is valid, ask the developer for the path (never hardcode personal filesystem paths).
-2. **Integrity Lock**: Update the `skills-lock.json` file in the working project with the new/modified skill's SHA-256 hash.
-3. **Skill Extraction**: Copy the requested skill folder from the current project's `.agents/skills/[skill-name]` to the Foundation's `.agents/skills/` directory.
-4. **Manifest Update**: Update the Foundation's `package.json` to include the new skill in the `agent-skills.skills` object if it is a Core or Guardrail skill. Do NOT add optional plugins to the manifest.
-5. **Content Generalization (MANDATORY)**: Before promotion, the agent MUST sanitize the skill's content and documentation (README.md) to remove project-specific branding (e.g., replacing "the project" with generic placeholders or removing it entirely) to ensure the Foundation remains agnostic.
-6. **Index Update**: Update the Foundation's `.agents/skills/README.md` file to include the new skill description in the appropriate group.
-7. **Template Synchronization (MANDATORY)**: If any Core Skill is added or modified, the agent MUST synchronize `workflow-initializer/references/SUBAGENT_SKILLS.json` and `workflow-initializer/references/subagents/{gemini,cursor,claude}.md` (and `workflow-initializer/SKILL.md` if needed) to ensure consistency between the project index and the initialization seeds.
-8. **Commit & Push (Explicit Authorization Required)**:
-   - Enter the Foundation directory and verify active branch (`git branch --show-current`, normally `develop`).
-   - Execute `git add .`.
-   - Execute `git commit -m "feat(skills): add/update [skill-name] expert skill via automation"`.
-   - Execute `git push origin develop` (only with explicit user authorization per Foundation Git Policy).
-9. **Final Notification & Action**:
-   - Notify the user that the foundation has evolved and the changes are live on GitHub.
-   - **MANDATORY**: Instruct the user to run `npx skills update` in their other projects to receive the new skill.
+1. **Target Identification & Clean-Tree Check**: Locate the developer's local Foundation repository clone in strict order: first check `FOUNDATION_REPO_PATH` (if set and pointing to a valid clone); only if unset or invalid, ask the developer to confirm the path (e.g., a sibling `../android-ai-workflow-foundation` clone; never hardcode personal filesystem paths). Verify the Foundation clone is on `develop` or a dedicated `feature/*` branch and has a clean `git status` before modifying any file—if unrelated uncommitted changes exist, stop and ask the developer how to proceed.
+2. **Integrity Lock**: Update `skills-lock.json` in the working project with the new or modified skill's SHA-256 hash when that lockfile is used.
+3. **Skill Extraction**: Copy only the requested skill folder from `.agents/skills/<skill-name>` into the Foundation clone's `.agents/skills/<skill-name>`.
+4. **Manifest Update**: Register the skill in the Foundation's `package.json` under `agent-skills.skills` only if it is a Core Active Skill. Do **not** register optional catalog plugins in `package.json`.
+5. **Content Generalization**: Remove project-specific names, identifiers, or paths from the promoted skill and its references so the Foundation remains project-agnostic.
+6. **Index & Template Synchronization**: Update `.agents/skills/README.md`, and synchronize `workflow-initializer/references/SUBAGENT_SKILLS.json`, `workflow-initializer/references/subagents/{gemini,cursor,claude}.md`, and `workflow-initializer/SKILL.md` whenever core roles or preload templates are affected.
+7. **Scoped Staging, Review & Explicit Authorization**:
+   - Inspect `git status` and `git diff` inside the Foundation clone and run `npm test` to confirm all hygiene and security gates pass.
+   - Stage **only** the exact promoted skill path and synchronized manifest/index files explicitly (e.g., `git add .agents/skills/<skill-name> package.json .agents/skills/README.md`). **NEVER** run blanket `git add .` (prevents sweeping in unrelated changes).
+   - Present the exact diff and proposed Conventional Commit (`feat(skills): add/update <skill-name>`) to the developer. Execute `git commit` or `git push` **only** after explicit user authorization per Foundation Git Policy.
+8. **Post-Merge Rollout Reminder**: Once the Foundation change is reviewed and merged, remind the developer they can run `npx skills update` in other projects to pull the updated skill.
 
 ## Skill Pruning & Evolution Governance
 

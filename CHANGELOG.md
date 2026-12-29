@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.6.1] - 2026-12-29
+
+### Fixed
+* **Hardened Skills Against `skills.sh` Snyk Audit Flags ([`foundation-evolve`](.agents/skills/foundation-evolve/SKILL.md), [`workflow-validator`](.agents/skills/workflow-validator/references/runtime-process-death-probes.md), [`room-schema-governance`](.agents/skills/room-schema-governance/SKILL.md), [`docs/security-audits.md`](docs/security-audits.md)):**
+  - `foundation-evolve`: Replaced the mandatory automatic trigger with explicit developer opt-in, required a clean `git status` check on the Foundation clone, and replaced blanket `git add .` with explicit file-scoped staging (`E004`).
+  - `workflow-validator`: Removed remaining sandbox-socket workaround phrasing in `runtime-process-death-probes.md`, falling back cleanly to `SKIPPED (headless)` whenever local ADB is unavailable (`E004`).
+  - `room-schema-governance`: Clarified unmerged-branch migration refinement wording to eliminate the `W011` false-positive trigger without changing the Room migration rule.
+
+---
+
 ## [3.6.0] - 2026-12-29
 
 Introduced **progressive disclosure**, **3-layer hybrid subagent skill loading**, deterministic diff-based skill routing, automated skill hygiene enforcement, pragmatic pruning governance, and human-first / concept-first documentation standards across the Foundation—cutting baseline subagent context preload with zero loss of architectural rules.
