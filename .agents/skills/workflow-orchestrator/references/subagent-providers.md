@@ -49,8 +49,8 @@ In Antigravity, subagent instructions are materialized under `.agents/agents/` a
   - `"🟡 Implementer (workflow-implementer)"`
   - `"🟢 Validator · Phase 3A: bug-hunt (workflow-validator)"` & `"🟢 Validator · Phase 3B: qa-verify (workflow-validator)"` *(spawned as **two separate fresh `invoke_subagent` calls** — never resume Phase 3A's conversation for Phase 3B)*
 * **`Workspace`**: `"inherit"`
-* **`Prompt`**: Instruct the subagent to read its corresponding `.agents/agents/workflow-<role>.md` file (materialized by `workflow-initializer`). Pass dynamic handoff payload (feature ID, worktree path `.worktrees/impl-<feature-id>`, `VALIDATED_SHA`, validator phase `mode: bug-hunt` without `spec.md` vs `mode: qa-verify` with `spec.md` + Phase 3A traces + Fast Path eligibility, repair brief on revise, or PR review brief).
-* **Visual Assets (`image-generator` / Nano Banana)**: On Antigravity, when `spec.md` §4 declares pending raster assets (or during `@build-brief`), invoke the built-in `image-generator` subagent per `.agents/skills/visual-assets/SKILL.md` (1–3 images/batch, 1K max, RGBA transparent). On Cursor / Claude Code without an image MCP/CLI, emit the manual fallback prompt card and wait for PNG placement in `docs/features/<feature-id>/ui/resources/`.
+* **`Prompt`**: Instruct the subagent to read its corresponding `.agents/agents/workflow-<role>.md` file (materialized by `workflow-initializer`). Pass dynamic handoff payload (feature ID, worktree path `.worktrees/impl-<feature-id>`, `## Required Skills` from `spec.md` or JIT fallback notice for legacy specs, `VALIDATED_SHA`, validator phase `mode: bug-hunt` without `spec.md` vs `mode: qa-verify` with `spec.md` + Phase 3A traces + Fast Path eligibility, repair brief on revise, or PR review brief).
+* **Visual Assets (`image-generator` / Nano Banana)**: On Antigravity, when `spec.md` §5 declares pending raster assets (or during `@build-brief`), invoke the built-in `image-generator` subagent per `.agents/skills/visual-assets/SKILL.md` (1–3 images/batch, 1K max, RGBA transparent). On Cursor / Claude Code without an image MCP/CLI, emit the manual fallback prompt card and wait for PNG placement in `docs/features/<feature-id>/ui/resources/`.
 
 ### B. Cursor (`.cursor/agents/`)
 Cursor loads subagent definitions from `.cursor/agents/<name>.md`:
@@ -66,5 +66,5 @@ Claude Code natively loads subagents from `.claude/agents/<name>.md`:
 * `model`: `opus` for planner/validator; `sonnet` for implementer.
 * **No `isolation: worktree` frontmatter**: Worktree creation and Android environment hydration (`local.properties`, `google-services.json`, warm `build/` cache) are managed explicitly by `workflow-orchestrator` in `.worktrees/impl-<feature-id>` so both Implementer and Validator share the exact hydrated Android build directory without spawning unhydrated `.claude/worktrees/` clones.
 * `color`: `blue` | `yellow` | `green`.
-* `skills`: The explicit scoped list of Foundation skills for that specific role.
+* `skills`: The minimal core preload skills from `SUBAGENT_SKILLS.json` (domain skills load on demand via `spec.md` `## Required Skills` or the template's JIT fallback routing table).
 * For `workflow-validator.md`: `disallowedTools: [Write, Edit, WebFetch, WebSearch]` guarantees strict read-only operation. Spawn **Phase 3A (`mode: bug-hunt`)** and **Phase 3B (`mode: qa-verify`)** as two separate fresh subagent invocations (never resuming Phase 3A's session for Phase 3B).

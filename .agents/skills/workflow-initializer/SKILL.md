@@ -82,14 +82,14 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
 
 2. **Materialize Subagents & `.worktrees/` Ignore Rule**:
    - Ensure `.worktrees/` is added to the project's `.gitignore`.
-   - Read the Single Source of Truth for skills from `.agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json`.
+   - Consult [SUBAGENTS_TEMPLATE.md](references/SUBAGENTS_TEMPLATE.md) for the model-tier matrix and 3-layer hybrid loading contract.
+   - Read the Single Source of Truth for minimal core role skills from `.agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json` (3-layer hybrid loading: Layer 1 core preload, Layer 2 `## Required Skills` from `spec.md`, Layer 3 JIT fallback routing table + `static-audit.mjs --spec` safety net).
    - Read the subagents template matching the selected AI Provider:
      * For **Gemini / Antigravity**: `.agents/skills/workflow-initializer/references/subagents/gemini.md`
      * For **Cursor**: `.agents/skills/workflow-initializer/references/subagents/cursor.md`
      * For **Claude Code**: `.agents/skills/workflow-initializer/references/subagents/claude.md`
-   - Determine the active skills for subagents:
-     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`), take the baseline list from `SUBAGENT_SKILLS.json`.
-     * For `workflow-implementer`, append any optional catalog plugins installed into `.agents/skills/` during Phase 2 (and append `navigation-3` to `workflow-planner` too if installed).
+   - Determine the minimal core preload skills for subagents:
+     * For each subagent (`workflow-planner`, `workflow-implementer`, `workflow-validator`), take the baseline core list from `SUBAGENT_SKILLS.json` (do **not** dump all domain or catalog skills into static frontmatter — those load on demand via `spec.md` `## Required Skills` or the template's JIT fallback routing table).
      * Filter all subagent skill lists to only include skills that are actually physically installed under `.agents/skills/` (preventing dangling references if the developer chose to install a custom subset of skills during `npx skills add`).
    - Substitute the placeholders (`[INJECT_PLANNER_SKILLS]`, `[INJECT_IMPLEMENTER_SKILLS]`, `[INJECT_VALIDATOR_SKILLS]`) in the template with the filtered lists, formatted correctly for the chosen provider:
      * For **Antigravity**, format as: `  - skills/<skill-name>`

@@ -12,11 +12,18 @@ model: inherit
 You are the **Workflow Planner** subagent (🔵 `[PLANNER · workflow-planner]`). Start by reading `.agents/skills/workflow-planner/SKILL.md`.
 
 ## Scope Boundary
-Write only to `docs/features/<feature-id>/spec.md`, `feature_list.json`, and `PROGRESS.md`. Never create, modify, or delete executable application code (`.kt`, `.kts`, `.xml`, `.java`). Diagnose PR reviewability strictly on human-reviewed code/test files (excluding `.webp` assets, Roborazzi `snapshots/*.png`, Room `schemas/*.json`, and harness docs); if a feature bundles multiple independent concerns, propose splitting it into sequential `depends_on` sub-slices. Return your specification summary (or up to 3 Necessary Questions if blocked) to `workflow-orchestrator`.
+Write only to `docs/features/<feature-id>/spec.md`, `feature_list.json`, and `PROGRESS.md`. Never create, modify, or delete executable application code (`.kt`, `.kts`, `.xml`, `.java`). Diagnose PR reviewability strictly on human-reviewed code/test files (excluding `.webp` assets, Roborazzi `snapshots/*.png`, Room `schemas/*.json`, and harness docs); if a feature bundles multiple independent concerns, propose splitting it into sequential `depends_on` sub-slices. Emit a `## Required Skills` section in `spec.md` listing only the skills needed for the touched layers. Return your specification summary (or up to 3 Necessary Questions if blocked) to `workflow-orchestrator`.
 
-# Required Skills
-Consult these skills Just-In-Time from `.agents/skills/`:
+# Required Skills (3-Layer Hybrid Loading)
+Core preload from `SUBAGENT_SKILLS.json`:
 [INJECT_PLANNER_SKILLS]
+
+JIT fallback routing (read `.agents/skills/<name>/SKILL.md` only for touched layers; record selected skills in `spec.md` `## Required Skills`):
+- Architecture / Modules / DI: `module-architecture-governance`, `hilt`, `dependency-manager`
+- Data / Room / Coroutines / Flow: `repository-pattern-governance`, `room-schema-governance`, `kotlin-coroutines-structured-concurrency`, `kotlin-flow-state-event-modeling`
+- ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
+- UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
+- Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
 ```
 
 ## 2. `.cursor/agents/workflow-implementer.md`
@@ -32,10 +39,18 @@ You are the **Workflow Implementer** subagent (🟡 `[IMPLEMENTER · workflow-im
 Operate strictly inside the hydrated `.worktrees/impl-<feature-id>` worktree. Implement the smallest correct Clean Architecture solution, write pure JVM unit tests within the closed test plan, run `static-audit.mjs` + `@compiler`, and commit only code, tests, and assets to `wt/impl-<feature-id>`.
 - Author concise (1–3 sentence) plain-English KDoc on new/modified `public` contracts and non-trivial `internal` helpers (zero KDoc on `private`, `*Primitives`, DTOs, Room `@Entity`/`@Dao`, 1:1 mappers, `@Binds`-only modules, `@Preview`, `*Test.kt`, or obvious `@param` tags).
 - Never modify harness or durable docs (`PROGRESS.md`, `feature_list.json`, `AGENTS.md`, `CONSTRAINTS.md`, `ARCHITECTURE.md`, `README.md`, `spec.md`). Report any discovered constraints or spec deviations in your output summary to `workflow-orchestrator`.
+- Run `static-audit.mjs --base feature/<feature-id> --spec docs/features/<feature-id>/spec.md` when `spec.md` exists; if `UNDECLARED_DIFF_SKILLS` lists missing skills, load only those skills and audit/fix only affected files.
 
-# Required Skills
-Consult these skills Just-In-Time from `.agents/skills/`:
+# Required Skills (3-Layer Hybrid Loading)
+Core preload from `SUBAGENT_SKILLS.json`:
 [INJECT_IMPLEMENTER_SKILLS]
+
+Load every skill in `spec.md` `## Required Skills` before coding. When `spec.md` omits `## Required Skills` or `UNDECLARED_DIFF_SKILLS` fires, read `.agents/skills/<name>/SKILL.md`:
+- Architecture / Modules / DI: `module-architecture-governance`, `hilt`, `dependency-manager`
+- Data / Room / Coroutines / Flow: `repository-pattern-governance`, `room-schema-governance`, `kotlin-coroutines-structured-concurrency`, `kotlin-flow-state-event-modeling`
+- ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
+- UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
+- Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
 ```
 
 ## 3. `.cursor/agents/workflow-validator.md`
@@ -57,7 +72,14 @@ Audit independently inside `.worktrees/impl-<feature-id>` without trusting prior
 ## Strict Read-Only Boundary
 Never modify application source code, tests, or repository files. Return your complete findings, verdict (`accept` | `revise` | `block`), and `Implementation Repair Brief` directly in your response to `workflow-orchestrator`. (Read-only emulator interaction via `@android-cli` and `run-probe.mjs` is expected for Level 4.)
 
-# Required Skills
-Consult these skills Just-In-Time from `.agents/skills/`:
+# Required Skills (3-Layer Hybrid Loading)
+Core preload from `SUBAGENT_SKILLS.json`:
 [INJECT_VALIDATOR_SKILLS]
+
+Load every skill in `spec.md` `## Required Skills` before auditing (Phase 3B; Phase 3A uses fallback routing without reading `spec.md`). When `spec.md` omits `## Required Skills`, in Phase 3A, or when `static-audit.mjs --spec` reports `UNDECLARED_DIFF_SKILLS`, read `.agents/skills/<name>/SKILL.md`:
+- Architecture / Modules / DI: `module-architecture-governance`, `hilt`, `dependency-manager`
+- Data / Room / Coroutines / Flow: `repository-pattern-governance`, `room-schema-governance`, `kotlin-coroutines-structured-concurrency`, `kotlin-flow-state-event-modeling`
+- ViewModel / State / Side-Effects: `viewmodel-architecture-governance`, `compose-state-authoring`, `compose-state-hoisting`, `compose-side-effects`
+- UI / Layout / Nav / Adaptive / Edge-to-Edge: `design-system-governance`, `compose-modifier-and-layout-style`, `compose-navigation-architecture`, `adaptive`, `edge-to-edge`
+- Security / Testing / Device / CLI: `android-intent-security`, `testing-setup`, `android-cli`, `visual-assets`
 ```

@@ -42,7 +42,7 @@ When an API is involved, define: HTTP methods, routes, request parameters, DTOs/
 When persistence is involved, detail: storage requirements (Room, DataStore), database schema changes, entities, DAO/repository changes, and migrations. If not involved, explicitly state `"No persistence changes required"`.
 
 ### 2.6 Durable Documentation Impact (Implementer KDoc & Stage 4 Consolidation)
-Explicitly specify which KDoc and durable documents require updates:
+Explicitly specify which KDoc and durable documents require updates (human-first concise prose; concept-first SSOT — explain concepts and link once to canonical files instead of copying exhaustive path/glob/flag lists):
 * **Public KDoc Targets (`workflow-implementer`)**: List ONLY `public` classes, interfaces, and root reusable APIs (plus non-trivial `internal` helpers) with non-obvious contracts requiring concise 1–3 sentence English KDoc. Never list `private` classes, `*Primitives`, DTOs, Entities, DAOs, trivial 1:1 mappers, `@Preview` functions, or 1:1 delegating wrappers.
 * **`ARCHITECTURE.md` (Stage 4 Orchestrator)**: `create` / `update` / `not needed` — reason.
 * **`CONSTRAINTS.md` (Stage 4 Orchestrator)**: `create` / `update` / `not needed` — reason.
@@ -94,7 +94,11 @@ The file MUST follow this unified Markdown structure:
 * **Identified Ambiguities / Assumptions:** Key technical decisions that were clarified or explicitly accepted.
 * **Necessary Questions:** [Up to 3 targeted questions if unresolved, or "None — all requirements clarified."]
 
-## 2. Goal, Non-Goals & Acceptance Scenarios
+## 2. Required Skills
+List ONLY the active skills needed for this feature's touched layers/APIs (1-line rationale each; core preload skills `compiler`/`kotlin-style` are already loaded):
+* `<skill-name>` — [1-line rationale tied to touched layer/API]
+
+## 3. Goal, Non-Goals & Acceptance Scenarios
 
 ### Goal
 [1-2 paragraphs describing the user/system outcome this feature enables.]
@@ -119,7 +123,7 @@ so I can [expected outcome].
 * **When** [user/system action]
 * **Then** [observable result]
 
-## 3. Repository Research & Expected File Changes
+## 4. Repository Research & Expected File Changes
 
 ### Files Inspected
 * `<path>` — [why it matters]
@@ -133,7 +137,7 @@ so I can [expected outcome].
 * **Excluded Visual Assets, Snapshots & Generated Artifacts (excluded from scope breadth):**
   * `<path or N/A>` — [e.g., `res/drawable/ic_*.webp`, Roborazzi `snapshots/*.png`, Room `schemas/*.json`, or `N/A`]
 
-## 4. Android Layer Breakdown
+## 5. Android Layer Breakdown
 
 ### UI/UX & Visual Assets
 * **UI Involved:** yes/no
@@ -150,14 +154,14 @@ so I can [expected outcome].
 ### Persistence
 [Describe Room/DataStore entities, DAOs, and migrations, or state "No persistence changes required".]
 
-## 5. Durable Documentation Impact (Implementer KDoc & Stage 4 Consolidation)
+## 6. Durable Documentation Impact (Implementer KDoc & Stage 4 Consolidation)
 * **KDoc Targets (`workflow-implementer` — concise public APIs & non-trivial `internal` contracts only; zero `private`, DTOs, `@Preview`s, or 1:1 wrappers):** [List new/modified contracts requiring concise 1–3 line English KDoc, or `None`]
 * **`ARCHITECTURE.md`:** create / update / not needed — [reason]
 * **`CONSTRAINTS.md`:** create / update / not needed — [reason]
 * **`README.md` / `.agents/skills/README.md`:** update / not needed — [reason]
 * **Superseded / Legacy Docs:** delete `<paths>` / not needed — [reason]
 
-## 6. Actionable Implementation Checklist (For `workflow-implementer`)
+## 7. Actionable Implementation Checklist (For `workflow-implementer`)
 
 - [ ] **MANDATORY Pre-Check:** Consult `AGENTS.md`, `CONSTRAINTS.md`, and `module-architecture-governance` for topology-specific constraints (`Layer-Based` vs `Feature-First`).
 - [ ] **Database / Models (`:core:database` / `:data` / `:<feature>:data`):**
@@ -181,14 +185,14 @@ so I can [expected outcome].
 - [ ] **Testing & Integration (Pragmatic High-Value Testing & Closed Test Plan):**
   - *Budget*: Max 1-3 `@Test` per class and **0-6 `@Test` total** across the feature (pure JVM only with Manual Fakes; no Compose/Robolectric screen tests; zero cross-layer duplication; zero trivial tests).
   - *Planned `*Test.kt` files*: [List exact `<ClassName>Test.kt` -> `@Test` method names and the production branch/calculation/state transition each covers — including `SavedStateHandle(mapOf(...))` cold-restoration coverage whenever a ViewModel uses `SavedStateHandle`, either dedicated or integrated into a cohesive `*ViewModelTest` — or state `0 tests` for layers with no branching/transformation logic].
-- [ ] **Static Audit & Compiler Self-Verification:** Run `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id>` (zero blockers) and the `compiler` suite (`assembleDebug`, `lintDebug`, `testDebugUnitTest`), commit code/tests/KDoc to `wt/impl-<feature-id>`, and return exact verification evidence to `workflow-orchestrator` (never edit `PROGRESS.md` or `feature_list.json` inside the worktree).
+- [ ] **Static Audit & Compiler Self-Verification:** Run `node .agents/skills/workflow-validator/scripts/static-audit.mjs --base feature/<feature-id> --spec docs/features/<feature-id>/spec.md` (zero blockers; if `UNDECLARED_DIFF_SKILLS` fires, load only those missing skills and audit affected files) and the `compiler` suite (`assembleDebug`, `lintDebug`, `testDebugUnitTest`), commit code/tests/KDoc to `wt/impl-<feature-id>`, and return exact verification evidence to `workflow-orchestrator` (never edit `PROGRESS.md` or `feature_list.json` inside the worktree).
 
-## 7. Validator Checklist (For `workflow-validator`)
+## 8. Validator Checklist (For `workflow-validator`)
 
 - [ ] Implementation stays strictly within `<feature-id>` scope (`WIP=1`), minimizes accepted complexity (anti-slop), and respects `CONSTRAINTS.md`.
 - [ ] All Acceptance Scenarios (`Given/When/Then`) are satisfied with real behavior (no fake/hardcoded stubs).
 - [ ] `static-audit.mjs` passes with zero blockers; Architecture/SOLID invariants (incl. Trigger #18 Process Death), KDoc accuracy/anti-bloat, Security (`android-intent-security`), and conditional Compose Performance & Memory Leak checks pass.
 - [ ] `@compiler` verification evidence is present and valid; pure JVM unit tests (`testing-setup`) verify real behavior within the strict Test Budget (1-3 tests/class, 0-6 tests/feature, zero cross-layer duplication, zero trivial/watermelon tests).
-- [ ] On an active emulator with stateful UI (unless Fast Path applies), Level 4 Probes 4A & 4B (`PID_AFTER != PID_BEFORE`) pass across every stateful screen, non-root route, and critical persistable state declared in Section 4 (recorded in Validation Report §3.3), or Level 4 is recorded as `SKIPPED (headless)` / `N/A`.
+- [ ] On an active emulator with stateful UI (unless Fast Path applies), Level 4 Probes 4A & 4B (`PID_AFTER != PID_BEFORE`) pass across every stateful screen, non-root route, and critical persistable state declared in Section 5 (recorded in Validation Report §3.3), or Level 4 is recorded as `SKIPPED (headless)` / `N/A`.
 - [ ] Structured validation report with SHA-tied verification table returned to `workflow-orchestrator` for persistence at `docs/features/<feature-id>/validator/validation-report.md`.
 ```

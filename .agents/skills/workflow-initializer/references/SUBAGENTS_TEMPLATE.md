@@ -30,7 +30,16 @@ Ensure `.gitignore` in the consuming Android project includes:
 
 ---
 
-## 2. Provider Template References
+## 2. 3-Layer Hybrid Skill Loading
+
+Subagent templates preload only the minimal core skills from `SUBAGENT_SKILLS.json` and load domain skills on demand:
+1. **Layer 1 (Core Preload)**: Minimal role skills from `SUBAGENT_SKILLS.json`.
+2. **Layer 2 (Declared Spec Skills)**: Explicit `## Required Skills` section from `docs/features/<feature-id>/spec.md`, forwarded by `workflow-orchestrator`.
+3. **Layer 3 (JIT Fallback & Safety Net)**: Compact routing table inside each subagent template (for older specs without `## Required Skills`), backed by deterministic `UNDECLARED_DIFF_SKILLS` advisories from `static-audit.mjs --spec`.
+
+---
+
+## 3. Provider Template References
 
 Consult the exact provider template file matching the user-selected AI Provider:
 * For **Gemini / Antigravity**: Read and materialize from [subagents/gemini.md](subagents/gemini.md) into `.agents/agents/`.
