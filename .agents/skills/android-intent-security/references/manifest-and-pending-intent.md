@@ -86,14 +86,30 @@ override fun query(
     // setStrict(true) + projectionMap + selectionArgs work broadly;
     // setStrictColumns and setStrictGrammar require API 30+ (Build.VERSION_CODES.R).
     queryBuilder.setStrict(true)
+    val safeSelection: String?
+    val safeSortOrder: String?
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         queryBuilder.setStrictColumns(true)
         queryBuilder.setStrictGrammar(true)
+        safeSelection = selection
+        safeSortOrder = sortOrder
+    } else {
+        // Before API 30, setStrict(true) does not block balanced subqueries; allowlist clauses.
+        val allowedSelections = setOf("_id = ?", "display_name = ?")
+        val allowedSortOrders = setOf("display_name ASC", "display_name DESC")
+        if (selection != null && selection !in allowedSelections) {
+            throw IllegalArgumentException("Unsupported selection clause")
+        }
+        if (sortOrder != null && sortOrder !in allowedSortOrders) {
+            throw IllegalArgumentException("Unsupported sort order")
+        }
+        safeSelection = selection
+        safeSortOrder = sortOrder
     }
 
     // MUST parameterize selection criteria; NEVER concatenate selection strings
     val db = dbHelper.readableDatabase
-    return queryBuilder.query(db, projection, selection, selectionArgs, null, null, sortOrder)
+    return queryBuilder.query(db, projection, safeSelection, selectionArgs, null, null, safeSortOrder)
 }
 ```
 
@@ -140,14 +156,13 @@ class SecureBoundService : Service() {
                     PackageManager.CERT_INPUT_SHA256
                 )
             } else {
-                // Fallback for < API 28 (does not handle key rotation); fail closed if unavailable.
+                // Fallback for < API 28 (does not handle key rotation); require exact single-signer match.
                 @Suppress("DEPRECATION")
                 val signatures = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures
                     ?: return false
+                if (signatures.size != 1) return false
                 val digest = MessageDigest.getInstance("SHA-256")
-                signatures.any { sig ->
-                    MessageDigest.isEqual(digest.digest(sig.toByteArray()), trustedSha256Raw)
-                }
+                MessageDigest.isEqual(digest.digest(signatures[0].toByteArray()), trustedSha256Raw)
             }
         } catch (e: Exception) {
             Log.e("SECURITY_ERROR", "Verification failed for package: $packageName", e)
