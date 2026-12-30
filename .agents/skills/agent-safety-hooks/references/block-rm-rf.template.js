@@ -167,10 +167,13 @@ const SAFE_HYDRATION_LOOP_HEADER_RE =
 const SAFE_PS_FOREACH_PREFIX_RE =
   /^\s*foreach\s*\(\s*\$[A-Za-z_][A-Za-z0-9_]*\s+in\s+@\([^)]+\)\s*\)\s*([\s\S]*)$/i;
 
+const SAFE_PS_HYDRATION_IF_PREFIX_RE =
+  /^\s*if\s*\(\s*(?:test-path\s+(?:["']?\$[a-z_][a-z0-9_]*["']?|"[a-z0-9_. /\\-]+"|'[a-z0-9_. /\\-]+'|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)\s*\{[\s\S]*$/i;
+
 const SAFE_HYDRATION_STANDALONE_KW_RE = /^(?:fi|done|do|else|true)$/i;
 
 const SAFE_PS_LOOP_IF_HEADER_RE =
-  /^if\s*\(\s*(?:test-path\s+["']?\$[a-z_][a-z0-9_]*["']?|\$lastexitcode\s+-eq\s+0)\s*\)$/i;
+  /^if\s*\(\s*(?:test-path\s+(?:["']?\$[a-z_][a-z0-9_]*["']?|"[a-z0-9_. /\\-]+"|'[a-z0-9_. /\\-]+'|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)$/i;
 
 const SAFE_HYDRATION_CMD_RE =
   /^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b|mkdir\b|new-item\b)/i;
@@ -1240,7 +1243,11 @@ function isSafeHydrationClause(rawClause) {
 }
 
 function isSafeHydrationLoopSegment(seg) {
-  return SAFE_HYDRATION_LOOP_HEADER_RE.test(seg) || SAFE_PS_FOREACH_PREFIX_RE.test(seg);
+  return (
+    SAFE_HYDRATION_LOOP_HEADER_RE.test(seg) ||
+    SAFE_PS_FOREACH_PREFIX_RE.test(seg) ||
+    SAFE_PS_HYDRATION_IF_PREFIX_RE.test(seg)
+  );
 }
 
 function isSafeHydrationLoopCommand(segments) {
@@ -1323,6 +1330,9 @@ function checkSecretAccess(commandLine, depth = 0) {
         !SECRET_TARGET_RE.test(body) &&
         /^\s*(?:new-item|mkdir|true)\b/i.test(body);
       if (condSafe && (bodyIsSafeCopy || bodyIsSafeNonSecret)) {
+        continue;
+      }
+      if (isSafeHydrationLoopSegment(segment) && isSafeHydrationLoopCommand(segments)) {
         continue;
       }
       return secretReason;

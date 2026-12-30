@@ -888,8 +888,9 @@ $script:safeCheckCmdRe = '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*(?:test-path\b
 $script:psHydrationIfRe = '(?is)^\s*if\s*\(\s*([^)]+)\s*\)\s*\{\s*(.+?)(?:\s*\})?\s*$'
 $script:safeHydrationLoopHeaderRe = '(?i)^\s*for\s+[A-Za-z_][A-Za-z0-9_]*\s+in\s+[^{}()<>]+$'
 $script:safePsForeachPrefixRe = '(?is)^\s*foreach\s*\(\s*\$[A-Za-z_][A-Za-z0-9_]*\s+in\s+@\([^)]+\)\s*\)\s*(.*)$'
+$script:safePsHydrationIfPrefixRe = '(?is)^\s*if\s*\(\s*(?:test-path\s+(?:["'']?\$[a-z_][a-z0-9_]*["'']?|"[a-z0-9_. /\\-]+"|''[a-z0-9_. /\\-]+''|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)\s*\{[\s\S]*$'
 $script:safeHydrationStandaloneKwRe = '(?i)^(?:fi|done|do|else|true)$'
-$script:safePsLoopIfHeaderRe = '(?i)^if\s*\(\s*(?:test-path\s+["'']?\$[a-z_][a-z0-9_]*["'']?|\$lastexitcode\s+-eq\s+0)\s*\)$'
+$script:safePsLoopIfHeaderRe = '(?i)^if\s*\(\s*(?:test-path\s+(?:["'']?\$[a-z_][a-z0-9_]*["'']?|"[a-z0-9_. /\\-]+"|''[a-z0-9_. /\\-]+''|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)$'
 $script:safeHydrationCmdRe = '(?i)^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b|mkdir\b|new-item\b)'
 $script:secretReason = "Blocked by Android AI Workflow Foundation safety hook: Reading, inspecting, or exfiltrating protected secret files (local.properties, .env*, keystore.properties, keystores, service-account*.json) via shell commands is prohibited."
 
@@ -1127,6 +1128,9 @@ function Test-CommandSafety {
                 if ($condSafe -and ($bodyIsSafeCopy -or $bodyIsSafeNonSecret)) {
                     continue
                 }
+                if (($t -match $script:safePsHydrationIfPrefixRe) -and (Test-SafeHydrationLoopCmd -AllSegs $segments)) {
+                    continue
+                }
                 return $script:secretReason
             }
             if (Test-SafeCopySeg -Raw $t) {
@@ -1135,7 +1139,7 @@ function Test-CommandSafety {
             if (Test-SafeCheckSeg -Raw $t) {
                 continue
             }
-            if ((($t -match $script:safeHydrationLoopHeaderRe) -or ($t -match $script:safePsForeachPrefixRe)) -and (Test-SafeHydrationLoopCmd -AllSegs $segments)) {
+            if ((($t -match $script:safeHydrationLoopHeaderRe) -or ($t -match $script:safePsForeachPrefixRe) -or ($t -match $script:safePsHydrationIfPrefixRe)) -and (Test-SafeHydrationLoopCmd -AllSegs $segments)) {
                 continue
             }
             return $script:secretReason

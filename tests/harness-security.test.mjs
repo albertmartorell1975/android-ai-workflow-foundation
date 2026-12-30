@@ -394,7 +394,11 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'for f in local.properties; do cat "$f"; done',
       'for f in .env.prod; do if cat "$f"; then true; fi; done',
       'foreach ($f in @("local.properties")) { Get-Content $f }',
-      'foreach ($f in @(".env.prod")) { Copy-Item (Get-Content $f) x }'
+      'foreach ($f in @(".env.prod")) { Copy-Item (Get-Content $f) x }',
+      'foreach ($f in @("local.properties")) { if (Test-Path $f) { git check-ignore -q $f; if ($LASTEXITCODE -eq 0) { Copy-Item $f ".worktrees/impl-a/" -Force; Write-Host "copied $f" } } }',
+      'if (Test-Path "local.properties") { git check-ignore -q "local.properties"; if ($LASTEXITCODE -eq 0) { Copy-Item "local.properties" "/tmp/leak/" -Force } }',
+      'if (Test-Path "local.properties") { } echo "pwned"',
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Force | Out-Null; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }'
     ];
 
     for (const provider of PROVIDERS) {
@@ -415,6 +419,16 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a" -Force; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }',
       'for f in local.properties .env keystore.properties; do if [ -f "$f" ] && git check-ignore -q "$f"; then cp -n "$f" .worktrees/impl-a/; fi; done',
       'foreach ($f in @("local.properties", ".env", "keystore.properties")) { if (Test-Path $f) { git check-ignore -q $f; if ($LASTEXITCODE -eq 0) { Copy-Item $f ".worktrees/impl-a/" -Force } } }',
+      'if (Test-Path "local.properties") { git check-ignore -q "local.properties"; if ($LASTEXITCODE -eq 0) { Copy-Item "local.properties" ".worktrees/impl-a/" -Force } }',
+      'if (Test-Path "local.properties") {\n  git check-ignore -q "local.properties"\n  if ($LASTEXITCODE -eq 0) {\n    Copy-Item "local.properties" ".worktrees/impl-a/" -Force\n  }\n}',
+      fs
+        .readFileSync(
+          path.join(REPO_ROOT, ".agents/skills/workflow-orchestrator/references/worktree-lifecycle.md"),
+          "utf8"
+        )
+        .match(/# PowerShell \/ Windows\r?\n([\s\S]*?)```/)[1]
+        .replace(/<feature-id>/g, "demo")
+        .trim(),
       "[ -f .env ]",
       "git check-ignore -v local.properties",
       "cat .env.example",
@@ -960,6 +974,10 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'if (Test-Path "nope") { Copy-Item "local.properties" ".worktrees/impl-a/" } else { Get-Content "local.properties" }',
       'for f in .env.prod; do if cat "$f"; then true; fi; done',
       'foreach ($f in @(".env.prod")) { Copy-Item (Get-Content $f) x }',
+      'foreach ($f in @("local.properties")) { if (Test-Path $f) { git check-ignore -q $f; if ($LASTEXITCODE -eq 0) { Copy-Item $f ".worktrees/impl-a/" -Force; Write-Host "copied $f" } } }',
+      'if (Test-Path "local.properties") { git check-ignore -q "local.properties"; if ($LASTEXITCODE -eq 0) { Copy-Item "local.properties" "/tmp/leak/" -Force } }',
+      'if (Test-Path "local.properties") { } echo "pwned"',
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Force | Out-Null; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }',
       "diff -u /dev/null local.properties",
       "cat .env.prod",
       'echo "$(git push --force)"',
@@ -987,6 +1005,16 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'if (Test-Path "local.properties") { Copy-Item "local.properties" ".worktrees/impl-a/" -Force }',
       'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a" -Force; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }',
       'foreach ($f in @("local.properties", ".env", "keystore.properties")) { if (Test-Path $f) { git check-ignore -q $f; if ($LASTEXITCODE -eq 0) { Copy-Item $f ".worktrees/impl-a/" -Force } } }',
+      'if (Test-Path "local.properties") { git check-ignore -q "local.properties"; if ($LASTEXITCODE -eq 0) { Copy-Item "local.properties" ".worktrees/impl-a/" -Force } }',
+      'if (Test-Path "local.properties") {\n  git check-ignore -q "local.properties"\n  if ($LASTEXITCODE -eq 0) {\n    Copy-Item "local.properties" ".worktrees/impl-a/" -Force\n  }\n}',
+      fs
+        .readFileSync(
+          path.join(REPO_ROOT, ".agents/skills/workflow-orchestrator/references/worktree-lifecycle.md"),
+          "utf8"
+        )
+        .match(/# PowerShell \/ Windows\r?\n([\s\S]*?)```/)[1]
+        .replace(/<feature-id>/g, "demo")
+        .trim(),
       "cat gradle.properties",
       "Remove-Item foo.txt -Force -ErrorAction SilentlyContinue",
       "git push -u origin feature/auth",
