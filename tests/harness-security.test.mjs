@@ -1867,6 +1867,57 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
     assert.match(gitignore, /^\.worktrees\/$/m, ".gitignore must ignore .worktrees/");
   });
 
+  test("workflow-initializer Android .gitignore template covers build, secrets, profiling, and worktrees safely", () => {
+    const templatePath = ".agents/skills/workflow-initializer/references/gitignore.template";
+    const lines = fs
+      .readFileSync(path.join(REPO_ROOT, templatePath), "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim());
+    const active = lines.filter((l) => l && !l.startsWith("#"));
+
+    for (const required of [
+      "*.apk",
+      "*.aab",
+      "build/",
+      ".gradle/",
+      ".kotlin/",
+      "local.properties",
+      ".env",
+      ".env.*",
+      "!.env.example",
+      "!.env.sample",
+      "!.env.template",
+      "keystore.properties",
+      "*.jks",
+      "*.keystore",
+      "*.p12",
+      "*.pfx",
+      "service-account*.json",
+      ".idea/",
+      "*.iml",
+      ".cxx/",
+      "*.hprof",
+      "*.perfetto-trace",
+      ".worktrees/",
+      ".claude/settings.local.json"
+    ]) {
+      assert.ok(active.includes(required), `${templatePath} missing active rule: ${required}`);
+    }
+
+    assert.ok(
+      !active.some((l) => l.includes("google-services.json")),
+      `${templatePath} must keep google-services.json commented opt-in`
+    );
+    assert.ok(
+      !active.some((l) => l === "gradle.properties" || l.includes("local.defaults.properties")),
+      `${templatePath} must keep gradle.properties and local.defaults.properties tracked`
+    );
+    assert.ok(
+      !active.some((l) => l === ".agents/" || l === ".claude/settings.json" || l === ".cursor/"),
+      `${templatePath} must keep team-shared harness configs tracked`
+    );
+  });
+
   test("internal relative Markdown links in README.md, CHANGELOG.md, docs/overview.md, docs/android-cli.md, docs/security.md, and .agents/skills/README.md resolve", () => {
     const docs = ["README.md", "CHANGELOG.md", "docs/overview.md", "docs/android-cli.md", "docs/security.md", ".agents/skills/README.md"];
     const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;

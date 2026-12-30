@@ -1,9 +1,9 @@
 ---
 name: workflow-initializer
-description: Initializes a new or existing Android project with the unified Android AI Workflow Foundation multi-agent setup. Configures AGENTS.md, AI context exclusions, safety hooks, and provider-specific subagent definitions (planner, implementer, validator) with git worktree isolation.
+description: Initializes a new or existing Android project with the unified Android AI Workflow Foundation multi-agent setup. Configures AGENTS.md, root .gitignore baseline, AI context exclusions, safety hooks, and provider-specific subagent definitions (planner, implementer, validator) with git worktree isolation.
 metadata:
   author: Albert Martorell Garcia
-  version: 3.1.0
+  version: 3.2.0
   keywords:
     - setup
     - initialization
@@ -80,8 +80,10 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
    - `[PROJECT_NAME]` -> Detected or confirmed Project Name.
    - `[MODULE_TOPOLOGY]` -> `Layer-Based (:domain -> :usecases <- :data -> :app)` or `Feature-First (:<feature>:domain, :<feature>:usecases, :<feature>:data, :<feature>:presentation + :core:* + :app)`.
 
-2. **Materialize Subagents & `.worktrees/` Ignore Rule**:
-   - Ensure `.worktrees/` is added to the project's `.gitignore`.
+2. **Materialize Root `.gitignore` & Subagents**:
+   - **Root `.gitignore`**: Read [gitignore.template](references/gitignore.template) (`.agents/skills/workflow-initializer/references/gitignore.template`):
+     * If no root `.gitignore` exists, materialize it directly from `references/gitignore.template`.
+     * If a root `.gitignore` already exists, preserve existing entries and append only missing baseline rules (`.worktrees/`, `.kotlin/`, `local.properties`, `.env`/`.env.*` with `!.env.{example,sample,template}`, `keystore.properties`, `*.{jks,keystore,p12,pfx}`, `service-account*.json`, `*.perfetto-trace`, `.claude/settings.local.json`). Keep `local.defaults.properties` tracked and keep `**/google-services.json` commented out (opt-in) unless CI injects it via secrets.
    - Consult [SUBAGENTS_TEMPLATE.md](references/SUBAGENTS_TEMPLATE.md) for the model-tier matrix and 3-layer hybrid loading contract.
    - Read the Single Source of Truth for minimal core role skills from `.agents/skills/workflow-initializer/references/SUBAGENT_SKILLS.json` (3-layer hybrid loading: Layer 1 core preload, Layer 2 `## Required Skills` from `spec.md`, Layer 3 JIT fallback routing table + `static-audit.mjs --spec` safety net).
    - Read the subagents template matching the selected AI Provider:
@@ -112,7 +114,7 @@ The Foundation uses opinionated, industry-standard engineering defaults (**MVVM 
 - [ ] Stop execution turn and prompt user: confirm target AI Provider (`Gemini`, `Cursor`, `Claude Code`) and catalog plugins selection — NEVER assume.
 - [ ] Install selected **Optional Catalog Plugins** (if requested by user).
 - [ ] Materialize `AGENTS.md` from `references/AGENTS_TEMPLATE.md` with dynamic replacements.
-- [ ] Add `.worktrees/` to `.gitignore` and materialize provider-specific subagents from `references/subagents/<provider>.md` using `SUBAGENT_SKILLS.json` (installed optional catalog plugins stay out of turn-0 preload and load on demand via `spec.md` `## 2. Required Skills` or JIT routing).
+- [ ] Materialize or safely merge root `.gitignore` from `references/gitignore.template` (preserving existing rules and ensuring `.worktrees/`, secrets, `.kotlin/`, and `*.perfetto-trace` are ignored) and materialize provider-specific subagents from `references/subagents/<provider>.md` using `SUBAGENT_SKILLS.json` (installed optional catalog plugins stay out of turn-0 preload and load on demand via `spec.md` `## 2. Required Skills` or JIT routing).
 - [ ] Delegate AI context exclusion creation to `ai-context-exclusion` with user-selected AI Provider.
 - [ ] Delegate safety hooks creation to `agent-safety-hooks` with user-selected AI Provider.
 - [ ] Verify Git baseline (`main` / `develop`) per `git-governance`.
