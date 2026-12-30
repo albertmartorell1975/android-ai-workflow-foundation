@@ -1867,6 +1867,110 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
     assert.match(gitignore, /^\.worktrees\/$/m, ".gitignore must ignore .worktrees/");
   });
 
+  test("workflow-initializer Android .gitignore template covers build, secrets, profiling, and worktrees safely", () => {
+    const templatePath = ".agents/skills/workflow-initializer/references/gitignore.template";
+    const lines = fs
+      .readFileSync(path.join(REPO_ROOT, templatePath), "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim());
+    const active = lines.filter((l) => l && !l.startsWith("#"));
+
+    for (const required of [
+      "*.apk",
+      "*.aab",
+      "build/",
+      ".gradle/",
+      ".kotlin/",
+      "local.properties",
+      ".env",
+      ".env.*",
+      "!.env.example",
+      "!.env.sample",
+      "!.env.template",
+      "keystore.properties",
+      "*.jks",
+      "*.keystore",
+      "*.p12",
+      "*.pfx",
+      "service-account*.json",
+      ".idea/",
+      "*.iml",
+      ".cxx/",
+      "*.hprof",
+      "*.perfetto-trace",
+      ".worktrees/",
+      ".claude/settings.local.json"
+    ]) {
+      assert.ok(active.includes(required), `${templatePath} missing active rule: ${required}`);
+    }
+
+    assert.ok(
+      !active.some((l) => l.includes("google-services.json")),
+      `${templatePath} must keep google-services.json commented opt-in`
+    );
+    assert.ok(
+      !active.some((l) => l === "gradle.properties" || l.includes("local.defaults.properties")),
+      `${templatePath} must keep gradle.properties and local.defaults.properties tracked`
+    );
+    assert.ok(
+      !active.some((l) => l === ".agents/" || l === ".claude/settings.json" || l === ".cursor/"),
+      `${templatePath} must keep team-shared harness configs tracked`
+    );
+
+    // Verify real Git ignore resolution & negation precedence (e.g., .env.* before !.env.example)
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-gitignore-test-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: tmpRepo, stdio: ["ignore", "pipe", "pipe"] });
+      fs.copyFileSync(path.join(REPO_ROOT, templatePath), path.join(tmpRepo, ".gitignore"));
+
+      const mustIgnore = [
+        "local.properties",
+        "app/local.properties",
+        ".env",
+        ".env.local",
+        ".env.production",
+        "keystore.properties",
+        "release.jks",
+        "app/upload.keystore",
+        "cert.p12",
+        "cert.pfx",
+        "service-account-prod.json",
+        "app/build/outputs/apk/debug/app-debug.apk",
+        ".gradle/caches/foo",
+        ".kotlin/sessions/foo",
+        ".idea/workspace.xml",
+        "trace.perfetto-trace",
+        "heap.hprof",
+        ".worktrees/impl-auth/file.kt",
+        ".claude/settings.local.json"
+      ];
+      for (const relPath of mustIgnore) {
+        const res = spawnSync("git", ["check-ignore", "--no-index", "-q", relPath], { cwd: tmpRepo });
+        assert.equal(res.status, 0, `${templatePath} must cause Git to ignore '${relPath}' (exit=${res.status})`);
+      }
+
+      const mustNotIgnore = [
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        "local.defaults.properties",
+        "gradle.properties",
+        "app/google-services.json",
+        ".agents/hooks.json",
+        ".claude/settings.json",
+        ".cursor/hooks.json"
+      ];
+      for (const relPath of mustNotIgnore) {
+        const res = spawnSync("git", ["check-ignore", "--no-index", "-q", relPath], { cwd: tmpRepo });
+        assert.equal(res.status, 1, `${templatePath} must NOT cause Git to ignore '${relPath}' (exit=${res.status})`);
+      }
+    } finally {
+      if (fs.existsSync(tmpRepo)) {
+        fs.rmSync(tmpRepo, { recursive: true, force: true });
+      }
+    }
+  });
+
   test("internal relative Markdown links in README.md, CHANGELOG.md, docs/overview.md, docs/android-cli.md, docs/security.md, and .agents/skills/README.md resolve", () => {
     const docs = ["README.md", "CHANGELOG.md", "docs/overview.md", "docs/android-cli.md", "docs/security.md", ".agents/skills/README.md"];
     const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
