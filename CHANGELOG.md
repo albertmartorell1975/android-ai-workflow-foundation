@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.6.2] - 2026-12-30
+
+### Added
+* **Android Project `.gitignore` Template ([`workflow-initializer`](.agents/skills/workflow-initializer/SKILL.md), [`gitignore.template`](.agents/skills/workflow-initializer/references/gitignore.template)):** Added a canonical Android + Foundation root `.gitignore` template covering build outputs, Gradle/Kotlin caches, secrets/keystores (preserving `.env.{example,sample,template}` and `local.defaults.properties`, keeping `**/google-services.json` opt-in), IDE/native artifacts, profiler traces (`*.perfetto-trace`, `*.hprof`), `.worktrees/`, and `.claude/settings.local.json`. `workflow-initializer` now materializes it on greenfield projects or merges missing rules conservatively into existing `.gitignore` files, backed by regression coverage in [`tests/harness-security.test.mjs`](tests/harness-security.test.mjs).
+
+---
+
 ## [3.6.1] - 2026-12-29
 
 ### Fixed
