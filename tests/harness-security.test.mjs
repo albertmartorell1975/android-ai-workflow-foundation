@@ -1916,6 +1916,59 @@ describe("Level 3: Config, Exclusion, CI Template & Link Integrity Matrix", () =
       !active.some((l) => l === ".agents/" || l === ".claude/settings.json" || l === ".cursor/"),
       `${templatePath} must keep team-shared harness configs tracked`
     );
+
+    // Verify real Git ignore resolution & negation precedence (e.g., .env.* before !.env.example)
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-gitignore-test-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: tmpRepo, stdio: ["ignore", "pipe", "pipe"] });
+      fs.copyFileSync(path.join(REPO_ROOT, templatePath), path.join(tmpRepo, ".gitignore"));
+
+      const mustIgnore = [
+        "local.properties",
+        "app/local.properties",
+        ".env",
+        ".env.local",
+        ".env.production",
+        "keystore.properties",
+        "release.jks",
+        "app/upload.keystore",
+        "cert.p12",
+        "cert.pfx",
+        "service-account-prod.json",
+        "app/build/outputs/apk/debug/app-debug.apk",
+        ".gradle/caches/foo",
+        ".kotlin/sessions/foo",
+        ".idea/workspace.xml",
+        "trace.perfetto-trace",
+        "heap.hprof",
+        ".worktrees/impl-auth/file.kt",
+        ".claude/settings.local.json"
+      ];
+      for (const relPath of mustIgnore) {
+        const res = spawnSync("git", ["check-ignore", "--no-index", "-q", relPath], { cwd: tmpRepo });
+        assert.equal(res.status, 0, `${templatePath} must cause Git to ignore '${relPath}' (exit=${res.status})`);
+      }
+
+      const mustNotIgnore = [
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        "local.defaults.properties",
+        "gradle.properties",
+        "app/google-services.json",
+        ".agents/hooks.json",
+        ".claude/settings.json",
+        ".cursor/hooks.json"
+      ];
+      for (const relPath of mustNotIgnore) {
+        const res = spawnSync("git", ["check-ignore", "--no-index", "-q", relPath], { cwd: tmpRepo });
+        assert.equal(res.status, 1, `${templatePath} must NOT cause Git to ignore '${relPath}' (exit=${res.status})`);
+      }
+    } finally {
+      if (fs.existsSync(tmpRepo)) {
+        fs.rmSync(tmpRepo, { recursive: true, force: true });
+      }
+    }
   });
 
   test("internal relative Markdown links in README.md, CHANGELOG.md, docs/overview.md, docs/android-cli.md, docs/security.md, and .agents/skills/README.md resolve", () => {
