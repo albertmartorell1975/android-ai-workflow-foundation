@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [3.6.3] - 2026-12-31
+
+### Fixed
+* **Stage 5 GitHub Issue Sync ([`workflow-orchestrator/SKILL.md`](.agents/skills/workflow-orchestrator/SKILL.md)):** Added an explicit Stage 5 (*PR Delivery*) reminder to check or create the `[<feature-id>] <title>` GitHub Issue and include `Closes #<issue>` in the PR body per [`github-delivery.md`](.agents/skills/git-governance/references/github-delivery.md).
+* **Multi-Module `android preview` Targeting & Phase 3B Trigger ([`preview.md`](.agents/skills/android-cli/references/preview.md), [`workflow-validator/SKILL.md`](.agents/skills/workflow-validator/SKILL.md), [`runtime-process-death-probes.md`](.agents/skills/workflow-validator/references/runtime-process-death-probes.md)):** Documented explicit owning-module targets (including `android preview list :app --all` for discovering dependent-module previews, with no `--all` on `render`) and the ~295 MB first-run pack download. Added a selective Phase 3B trigger for unreachable or accessibility/variant `@Preview`s (`Font 2.0x`, `RTL`, `Dark`, `Error`, `Empty`) and `--fqn=<FQN>` list-then-render instructions for headless fallback.
+* **PowerShell Worktree Hydration & Safety-Hook Parity ([`worktree-lifecycle.md`](.agents/skills/workflow-orchestrator/references/worktree-lifecycle.md), [`block-rm-rf.template.{js,ps1}`](.agents/skills/agent-safety-hooks/references/block-rm-rf.template.js), [`tests/harness-security.test.mjs`](tests/harness-security.test.mjs)):** Removed `| Out-Null` from the official PowerShell `New-Item` hydration snippet and updated JS/PS1 hooks in parity to allow safe single-line and multi-line `if (Test-Path ...) { git check-ignore -q ...; if ($LASTEXITCODE -eq 0) { Copy-Item ... } }` blocks while keeping pipes, `Write-Host`, secret reads, non-directory `New-Item` link types (`SymbolicLink`, `HardLink`, `Junction`, `-Value`, `-Target`), comma-separated path arrays, and destinations outside `.worktrees/` strictly blocked.
+
+---
+
 ## [3.6.2] - 2026-12-30
 
 ### Added
