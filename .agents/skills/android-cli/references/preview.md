@@ -10,13 +10,15 @@ Renders `@Preview` composables directly on the host machine into PNG images and 
 
 ```text
 android preview list [<target>]
-android preview render --component-tree -o app/build/outputs/previews [<reference>]
+android preview render --fqn=<FQN> --component-tree -o app/build/outputs/previews [<target>]
 android preview release
 ```
 
 - **`list`**: Scans the target and prints available `@Preview` fully qualified names (FQNs).
 - **`render`**: Compiles the target and renders specified `@Preview` functions to PNG + optional companion component tree JSON (`--component-tree`). Supports `--no-image` (requires `--component-tree`) for layout-only structural checks.
 - **`release`**: Frees memory held by the background preview rendering engine.
+- **Multi-module projects**: Always pass the owning Android application or library module target explicitly (e.g., `android preview list :app`, `android preview list :<feature>:presentation`, `android preview render --fqn=<FQN> -o app/build/outputs/previews :<owning-module>`). To discover previews in dependent modules from `:app`, use `android preview list :app --all` (do not pass `--all` to `render`), then render each FQN against its owning module. Omitting the target fails against the root project (`Project ':' is not an Android application or library project`).
+- **First-run download**: The first execution downloads the Gradle pack and preview pack (~295 MB) and caches them locally for subsequent runs.
 
 ---
 
