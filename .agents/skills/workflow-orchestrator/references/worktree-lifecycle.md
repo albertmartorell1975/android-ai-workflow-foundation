@@ -36,7 +36,7 @@ git worktree add -B wt/impl-<feature-id> .worktrees/impl-<feature-id> feature/<f
 ```
 
 ### 🛡 Android Environment Hydration (Done Once Per Feature Worktree)
-Git worktrees only check out tracked files. Immediately after creating `.worktrees/impl-<feature-id>`, hydrate git-ignored local Android files from the repository root by copying paths directly **without reading, printing, or inspecting their contents** (guarding each copy with `git check-ignore -q` so an unignored local file never dirties `git status --porcelain`; enforced by `block-rm-rf.js`):
+Git worktrees only check out tracked files. Immediately after creating `.worktrees/impl-<feature-id>`, hydrate git-ignored local Android files from the repository root by copying paths directly **without reading, printing, or inspecting their contents** (guarding each copy with `git check-ignore -q` so an unignored local file never dirties `git status --porcelain`, and avoiding pipes like `| Out-Null` or `Write-Host` in the same command; enforced by `block-rm-rf.js`):
 ```bash
 # Bash / macOS / Linux
 for f in local.properties .env keystore.properties; do
@@ -54,7 +54,7 @@ foreach ($f in @("local.properties", ".env", "keystore.properties")) {
 if (Test-Path "app/google-services.json") {
   git check-ignore -q "app/google-services.json"
   if ($LASTEXITCODE -eq 0) {
-    New-Item -ItemType Directory -Path ".worktrees/impl-<feature-id>/app" -Force | Out-Null
+    New-Item -ItemType Directory -Path ".worktrees/impl-<feature-id>/app" -Force
     Copy-Item "app/google-services.json" ".worktrees/impl-<feature-id>/app/" -Force
   }
 }
