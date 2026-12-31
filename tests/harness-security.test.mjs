@@ -405,7 +405,9 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path "/tmp/evil" -Force }',
       'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Value "secret" }',
       'if (Test-Path "local.properties") { New-Item -Path ".worktrees/impl-a/file.txt" }',
-      'if (Test-Path "local.properties") { mkdir -p /tmp/evil }'
+      'if (Test-Path "local.properties") { mkdir -p /tmp/evil }',
+      'if (Test-Path "local.properties") { if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/a/app","outside" -Force } }',
+      'if (Test-Path "local.properties") { Copy-Item "local.properties" ".worktrees/a/app","outside" -Force }'
     ];
 
     for (const provider of PROVIDERS) {
@@ -992,6 +994,8 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Value "secret" }',
       'if (Test-Path "local.properties") { New-Item -Path ".worktrees/impl-a/file.txt" }',
       'if (Test-Path "local.properties") { mkdir -p /tmp/evil }',
+      'if (Test-Path "local.properties") { if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/a/app","outside" -Force } }',
+      'if (Test-Path "local.properties") { Copy-Item "local.properties" ".worktrees/a/app","outside" -Force }',
       "diff -u /dev/null local.properties",
       "cat .env.prod",
       'echo "$(git push --force)"',

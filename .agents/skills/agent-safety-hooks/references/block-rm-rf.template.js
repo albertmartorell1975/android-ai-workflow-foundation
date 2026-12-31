@@ -1065,7 +1065,7 @@ function isSafeHydrationDestination(rawDest) {
   if (!rawDest || typeof rawDest !== "string") return false;
   const cleaned = rawDest.trim().replace(/^["']|["']$/g, "");
   if (!cleaned || UNSAFE_COPY_DEST_RE.test(cleaned)) return false;
-  if (cleaned.includes("..")) return false;
+  if (cleaned.includes("..") || cleaned.includes(",")) return false;
 
   const norm = collapsePathNoise(cleaned);
   if (/(?:^|\/)\.\.(?:\/|$)/.test(norm)) return false;
@@ -1217,7 +1217,7 @@ function isSafeHydrationWorktreeDir(rawDest) {
   if (!cleaned || UNSAFE_COPY_DEST_RE.test(cleaned) || SECRET_TARGET_RE.test(cleaned)) {
     return false;
   }
-  if (cleaned.includes("..")) return false;
+  if (cleaned.includes("..") || cleaned.includes(",")) return false;
   const norm = collapsePathNoise(cleaned);
   if (/(?:^|\/)\.\.(?:\/|$)/.test(norm)) return false;
   const wtMatch = norm.match(/(?:^|\/)\.worktrees\/([^/]+)(\/.*)?$/i);

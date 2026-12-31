@@ -788,7 +788,7 @@ function Test-SafeHydrationDest {
     if ([string]::IsNullOrWhiteSpace($RawDest)) { return $false }
     $cleaned = ($RawDest.Trim() -replace '^["'']|["'']$', '')
     if ([string]::IsNullOrWhiteSpace($cleaned) -or ($cleaned -match $script:unsafeCopyDestRe)) { return $false }
-    if ($cleaned.Contains("..")) { return $false }
+    if ($cleaned.Contains("..") -or $cleaned.Contains(",")) { return $false }
     $norm = ConvertTo-CollapsedPathText -Text $cleaned
     if ($norm -match '(?:^|/)\.\.(?:/|$)') { return $false }
     if (-not ($norm -match '(?i)(?:^|/)\.worktrees/([^/]+)(/.*)?$')) { return $false }
@@ -923,7 +923,7 @@ function Test-SafeHydrationWorktreeDir {
     if ([string]::IsNullOrWhiteSpace($RawDest)) { return $false }
     $cleaned = ($RawDest.Trim() -replace '^["'']|["'']$', '')
     if ([string]::IsNullOrWhiteSpace($cleaned) -or ($cleaned -match $script:unsafeCopyDestRe) -or ($cleaned -match $secretTargetRe)) { return $false }
-    if ($cleaned.Contains("..")) { return $false }
+    if ($cleaned.Contains("..") -or $cleaned.Contains(",")) { return $false }
     $norm = ConvertTo-CollapsedPathText -Text $cleaned
     if ($norm -match '(?:^|/)\.\.(?:/|$)') { return $false }
     if (-not ($norm -match '(?i)(?:^|/)\.worktrees/([^/]+)(/.*)?$')) { return $false }
