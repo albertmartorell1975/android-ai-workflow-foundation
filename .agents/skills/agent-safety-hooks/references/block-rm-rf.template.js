@@ -176,7 +176,7 @@ const SAFE_PS_LOOP_IF_HEADER_RE =
   /^if\s*\(\s*(?:test-path\s+(?:["']?\$[a-z_][a-z0-9_]*["']?|"[a-z0-9_. /\\-]+"|'[a-z0-9_. /\\-]+'|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)$/i;
 
 const SAFE_HYDRATION_CMD_RE =
-  /^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b|mkdir\b|new-item\b)/i;
+  /^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b)/i;
 
 function detectProvider(scriptFilename, payload) {
   const normalized = String(scriptFilename || "").replace(/\\/g, "/").toLowerCase();
@@ -1211,6 +1211,95 @@ function isSafeCheckSegment(rawSeg) {
   return SAFE_CHECK_CMD_RE.test(stripped);
 }
 
+function isSafeHydrationWorktreeDir(rawDest) {
+  if (!rawDest || typeof rawDest !== "string") return false;
+  const cleaned = rawDest.trim().replace(/^["']|["']$/g, "");
+  if (!cleaned || UNSAFE_COPY_DEST_RE.test(cleaned) || SECRET_TARGET_RE.test(cleaned)) {
+    return false;
+  }
+  if (cleaned.includes("..")) return false;
+  const norm = collapsePathNoise(cleaned);
+  if (/(?:^|\/)\.\.(?:\/|$)/.test(norm)) return false;
+  const wtMatch = norm.match(/(?:^|\/)\.worktrees\/([^/]+)(\/.*)?$/i);
+  return Boolean(wtMatch && !/^\.\.?$/.test(wtMatch[1]));
+}
+
+function isSafeHydrationDirCmd(strippedCmd) {
+  const newItemMatch = strippedCmd.match(
+    /^\s*(?:(?:if|then|elif|else|do)\s+)*new-item\b(.*)$/i
+  );
+  if (newItemMatch) {
+    const tokens = tokenizeShellArgs(newItemMatch[1] || "");
+    const paths = [];
+    let sawItemTypeDir = false;
+    let afterDoubleDash = false;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (tok === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (!afterDoubleDash && tok.startsWith("-")) {
+        const itemTypeMatch = tok.match(/^-(?:it(?:e(?:m(?:t(?:y(?:p(?:e)?)?)?)?)?)?|type)(?::(.+))?$/i);
+        const psPathMatch = tok.match(/^-p(?:a(?:t(?:h)?)?)?(?::(.+))?$/i);
+        const psEaMatch = tok.match(/^-(?:ea|e(?:r(?:r(?:o(?:r(?:a(?:c(?:t(?:i(?:o(?:n)?)?)?)?)?)?)?)?)?)?)(?::(.+))?$/i);
+        if (itemTypeMatch) {
+          const val = itemTypeMatch[1] !== undefined ? itemTypeMatch[1] : tokens[++i] || "";
+          if (!/^dir(?:ectory)?$/i.test(val)) return false;
+          sawItemTypeDir = true;
+        } else if (psPathMatch) {
+          const val = psPathMatch[1] !== undefined ? psPathMatch[1] : tokens[++i] || "";
+          if (!val) return false;
+          paths.push(val);
+        } else if (psEaMatch) {
+          if (psEaMatch[1] === undefined) i += 1;
+        } else if (/^-f(?:o(?:r(?:c(?:e)?)?)?)?$/i.test(tok)) {
+          // Known safe -Force flag
+        } else {
+          // Fail closed on -Value, -Target, or any unrecognized parameter
+          return false;
+        }
+        continue;
+      }
+      paths.push(tok);
+    }
+    return sawItemTypeDir && paths.length > 0 && paths.every(isSafeHydrationWorktreeDir);
+  }
+
+  const mkdirMatch = strippedCmd.match(
+    /^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?mkdir\b(.*)$/i
+  );
+  if (mkdirMatch) {
+    const tokens = tokenizeShellArgs(mkdirMatch[1] || "");
+    const paths = [];
+    let afterDoubleDash = false;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (tok === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (!afterDoubleDash && tok.startsWith("-")) {
+        if (/^-[pv]+$/.test(tok) || /^--(?:parents|verbose)$/i.test(tok)) {
+          continue;
+        }
+        if (/^(?:-m|--mode)$/i.test(tok)) {
+          i += 1;
+          continue;
+        }
+        if (/^(?:-m\S+|--mode=\S+)$/i.test(tok)) {
+          continue;
+        }
+        return false;
+      }
+      paths.push(tok);
+    }
+    return paths.length > 0 && paths.every(isSafeHydrationWorktreeDir);
+  }
+
+  return false;
+}
+
 function isSafeHydrationClause(rawClause) {
   const withoutNull = rawClause
     .replace(/\b2>\s*\/dev\/null\b/gi, "")
@@ -1238,6 +1327,9 @@ function isSafeHydrationClause(rawClause) {
   }
   if (SAFE_COPY_CMD_RE.test(stripped)) {
     return hasValidCopyDestination(stripped, true);
+  }
+  if (isSafeHydrationDirCmd(stripped)) {
+    return true;
   }
   return SAFE_HYDRATION_CMD_RE.test(stripped);
 }
@@ -1328,7 +1420,7 @@ function checkSecretAccess(commandLine, depth = 0) {
       const bodyIsSafeNonSecret =
         bodyNoBracesOrParens &&
         !SECRET_TARGET_RE.test(body) &&
-        /^\s*(?:new-item|mkdir|true)\b/i.test(body);
+        (/^\s*true\b/i.test(body) || isSafeHydrationDirCmd(body));
       if (condSafe && (bodyIsSafeCopy || bodyIsSafeNonSecret)) {
         continue;
       }

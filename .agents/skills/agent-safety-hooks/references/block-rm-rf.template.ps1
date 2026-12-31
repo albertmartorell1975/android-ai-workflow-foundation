@@ -891,7 +891,7 @@ $script:safePsForeachPrefixRe = '(?is)^\s*foreach\s*\(\s*\$[A-Za-z_][A-Za-z0-9_]
 $script:safePsHydrationIfPrefixRe = '(?is)^\s*if\s*\(\s*(?:test-path\s+(?:["'']?\$[a-z_][a-z0-9_]*["'']?|"[a-z0-9_. /\\-]+"|''[a-z0-9_. /\\-]+''|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)\s*\{[\s\S]*$'
 $script:safeHydrationStandaloneKwRe = '(?i)^(?:fi|done|do|else|true)$'
 $script:safePsLoopIfHeaderRe = '(?i)^if\s*\(\s*(?:test-path\s+(?:["'']?\$[a-z_][a-z0-9_]*["'']?|"[a-z0-9_. /\\-]+"|''[a-z0-9_. /\\-]+''|[a-z0-9_./\\-]+)|\$lastexitcode\s+-eq\s+0)\s*\)$'
-$script:safeHydrationCmdRe = '(?i)^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b|mkdir\b|new-item\b)'
+$script:safeHydrationCmdRe = '(?i)^(?:test-path\b|(?:\[\[?|\btest)\s+-[a-zA-Z]+\s+|git\s+check-ignore\b|cp\b|copy-item\b)'
 $script:secretReason = "Blocked by Android AI Workflow Foundation safety hook: Reading, inspecting, or exfiltrating protected secret files (local.properties, .env*, keystore.properties, keystores, service-account*.json) via shell commands is prohibited."
 
 function Test-SafeCopySeg {
@@ -918,6 +918,98 @@ function Test-SafeCheckSeg {
     return ($stripped -match $script:safeCheckCmdRe)
 }
 
+function Test-SafeHydrationWorktreeDir {
+    param([string]$RawDest)
+    if ([string]::IsNullOrWhiteSpace($RawDest)) { return $false }
+    $cleaned = ($RawDest.Trim() -replace '^["'']|["'']$', '')
+    if ([string]::IsNullOrWhiteSpace($cleaned) -or ($cleaned -match $script:unsafeCopyDestRe) -or ($cleaned -match $secretTargetRe)) { return $false }
+    if ($cleaned.Contains("..")) { return $false }
+    $norm = ConvertTo-CollapsedPathText -Text $cleaned
+    if ($norm -match '(?:^|/)\.\.(?:/|$)') { return $false }
+    if (-not ($norm -match '(?i)(?:^|/)\.worktrees/([^/]+)(/.*)?$')) { return $false }
+    return (-not ($Matches[1] -match '^\.\.?$'))
+}
+
+function Test-SafeHydrationDirCmd {
+    param([string]$StrippedCmd)
+    if ($StrippedCmd -match '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*new-item\b(.*)$') {
+        $tokens = Get-ShellTokens -ArgsText $Matches[1]
+        $paths = New-Object System.Collections.Generic.List[string]
+        $sawItemTypeDir = $false
+        $afterDoubleDash = $false
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            $tok = $tokens[$i]
+            if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+            if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+                if ($tok -match '(?i)^-(?:it(?:e(?:m(?:t(?:y(?:p(?:e)?)?)?)?)?)?|type)(?::(.+))?$') {
+                    $val = if ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1])) {
+                        $Matches[1]
+                    } else {
+                        $i++
+                        if ($i -lt $tokens.Count) { $tokens[$i] } else { "" }
+                    }
+                    if (-not ($val -match '(?i)^dir(?:ectory)?$')) { return $false }
+                    $sawItemTypeDir = $true
+                } elseif ($tok -match '(?i)^-p(?:a(?:t(?:h)?)?)?(?::(.+))?$') {
+                    $val = if ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1])) {
+                        $Matches[1]
+                    } else {
+                        $i++
+                        if ($i -lt $tokens.Count) { $tokens[$i] } else { "" }
+                    }
+                    if ([string]::IsNullOrWhiteSpace($val)) { return $false }
+                    $paths.Add($val)
+                } elseif ($tok -match '(?i)^-(?:ea|e(?:r(?:r(?:o(?:r(?:a(?:c(?:t(?:i(?:o(?:n)?)?)?)?)?)?)?)?)?)?)(?::(.+))?$') {
+                    if (-not ($Matches.Count -gt 1 -and -not [string]::IsNullOrEmpty($Matches[1]))) { $i++ }
+                } elseif ($tok -match '(?i)^-f(?:o(?:r(?:c(?:e)?)?)?)?$') {
+                    # Known safe -Force flag
+                } else {
+                    # Fail closed on -Value, -Target, or any unrecognized parameter
+                    return $false
+                }
+                continue
+            }
+            $paths.Add($tok)
+        }
+        if (-not $sawItemTypeDir -or $paths.Count -eq 0) { return $false }
+        foreach ($p in $paths) {
+            if (-not (Test-SafeHydrationWorktreeDir -RawDest $p)) { return $false }
+        }
+        return $true
+    }
+
+    if ($StrippedCmd -match '(?i)^\s*(?:(?:if|then|elif|else|do)\s+)*(?:\\|(?:\/[\w.-]+)+\/)?mkdir\b(.*)$') {
+        $tokens = Get-ShellTokens -ArgsText $Matches[1]
+        $paths = New-Object System.Collections.Generic.List[string]
+        $afterDoubleDash = $false
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            $tok = $tokens[$i]
+            if ($tok -eq "--") { $afterDoubleDash = $true; continue }
+            if ((-not $afterDoubleDash) -and $tok.StartsWith("-")) {
+                if (($tok -cmatch '^-[pv]+$') -or ($tok -match '(?i)^--(?:parents|verbose)$')) {
+                    continue
+                }
+                if ($tok -match '(?i)^(?:-m|--mode)$') {
+                    $i++
+                    continue
+                }
+                if ($tok -match '(?i)^(?:-m\S+|--mode=\S+)$') {
+                    continue
+                }
+                return $false
+            }
+            $paths.Add($tok)
+        }
+        if ($paths.Count -eq 0) { return $false }
+        foreach ($p in $paths) {
+            if (-not (Test-SafeHydrationWorktreeDir -RawDest $p)) { return $false }
+        }
+        return $true
+    }
+
+    return $false
+}
+
 function Test-SafeHydrationClause {
     param([string]$RawClause)
     $withoutNull = (($RawClause -replace '(?i)\b2>\s*/dev/null\b', '') -replace '\b[0-9]*>&[0-9]+\b', '').Trim()
@@ -932,6 +1024,9 @@ function Test-SafeHydrationClause {
     if (($stripped -match '[{}()<>]') -or ($stripped -match $script:unsafeCopyDestRe)) { return $false }
     if ($stripped -match $script:safeCopyCmdRe) {
         return (Test-ValidCopyDest -StrippedCmd $stripped -ForceWorktreeDest $true)
+    }
+    if (Test-SafeHydrationDirCmd -StrippedCmd $stripped) {
+        return $true
     }
     return ($stripped -match $script:safeHydrationCmdRe)
 }
@@ -1124,7 +1219,7 @@ function Test-CommandSafety {
                 $bodyClean = ($body -replace '(?i)\b2>\s*/dev/null\b', '').Trim()
                 $bodyNoUnsafe = -not ($bodyClean -match '[{}()<>]')
                 $bodyIsSafeCopy = $bodyNoUnsafe -and (Test-SafeCopySeg -Raw $body)
-                $bodyIsSafeNonSecret = $bodyNoUnsafe -and (-not ($body -match $secretTargetRe)) -and ($body -match '(?i)^\s*(?:new-item|mkdir|true)\b')
+                $bodyIsSafeNonSecret = $bodyNoUnsafe -and (-not ($body -match $secretTargetRe)) -and (($body -match '(?i)^\s*true\b') -or (Test-SafeHydrationDirCmd -StrippedCmd $body))
                 if ($condSafe -and ($bodyIsSafeCopy -or $bodyIsSafeNonSecret)) {
                     continue
                 }

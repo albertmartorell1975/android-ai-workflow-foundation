@@ -398,7 +398,14 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'foreach ($f in @("local.properties")) { if (Test-Path $f) { git check-ignore -q $f; if ($LASTEXITCODE -eq 0) { Copy-Item $f ".worktrees/impl-a/" -Force; Write-Host "copied $f" } } }',
       'if (Test-Path "local.properties") { git check-ignore -q "local.properties"; if ($LASTEXITCODE -eq 0) { Copy-Item "local.properties" "/tmp/leak/" -Force } }',
       'if (Test-Path "local.properties") { } echo "pwned"',
-      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Force | Out-Null; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }'
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Force | Out-Null; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }',
+      'if (Test-Path "local.properties") { New-Item -ItemType SymbolicLink -Path ".worktrees/impl-a/leak.txt" -Target "local.properties" }',
+      'if (Test-Path "local.properties") { New-Item -ItemType HardLink -Path "leak.txt" -Value "local.properties" }',
+      'if (Test-Path "local.properties") { New-Item -ItemType Junction -Path ".worktrees/impl-a/j" -Target "." }',
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path "/tmp/evil" -Force }',
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Value "secret" }',
+      'if (Test-Path "local.properties") { New-Item -Path ".worktrees/impl-a/file.txt" }',
+      'if (Test-Path "local.properties") { mkdir -p /tmp/evil }'
     ];
 
     for (const provider of PROVIDERS) {
@@ -978,6 +985,13 @@ describe("Level 1: Multi-Provider Hook Security & Non-Regression Matrix", () => 
       'if (Test-Path "local.properties") { git check-ignore -q "local.properties"; if ($LASTEXITCODE -eq 0) { Copy-Item "local.properties" "/tmp/leak/" -Force } }',
       'if (Test-Path "local.properties") { } echo "pwned"',
       'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Force | Out-Null; Copy-Item "local.properties" ".worktrees/impl-a/" -Force }',
+      'if (Test-Path "local.properties") { New-Item -ItemType SymbolicLink -Path ".worktrees/impl-a/leak.txt" -Target "local.properties" }',
+      'if (Test-Path "local.properties") { New-Item -ItemType HardLink -Path "leak.txt" -Value "local.properties" }',
+      'if (Test-Path "local.properties") { New-Item -ItemType Junction -Path ".worktrees/impl-a/j" -Target "." }',
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path "/tmp/evil" -Force }',
+      'if (Test-Path "local.properties") { New-Item -ItemType Directory -Path ".worktrees/impl-a/app" -Value "secret" }',
+      'if (Test-Path "local.properties") { New-Item -Path ".worktrees/impl-a/file.txt" }',
+      'if (Test-Path "local.properties") { mkdir -p /tmp/evil }',
       "diff -u /dev/null local.properties",
       "cat .env.prod",
       'echo "$(git push --force)"',
